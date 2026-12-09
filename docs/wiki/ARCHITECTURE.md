@@ -99,50 +99,58 @@ flowchart TD
 
 | Arquivo | Responsabilidade |
 |---------|-----------------|
-| `Main.server.luau` | Entry point: carrega serviços globais (`DataManager`, `ShopManager`, `RobuxManager`, `AdminManager`, `LeaderboardManager`) e inicializa `TableManager` com `Workspace.MesasFolder` |
-| `TableManager.luau` | Cria instâncias de `Partida` (`Match`) para cada modelo de mesa, resolve assentos de Bots por `Attribute` (`TipoMesa`) ou prefixo do nome via `CONFIG_BOTS`, mapeia `jogadorParaMesa` e roteia eventos de rede |
-| `DataManager.luau` | Persistência no DataStore `TrucoData_v1`: carrega/salva `Pontos`, `Vitorias`, `Derrotas`, `PartidasJogadas`, `RobuxGasto`, `SkinsCompradas` e `SkinEquipada`; cria `leaderstats` e notifica `OnStatChanged` |
-| `LeaderboardManager.luau` | Gerencia 3 `OrderedDataStore` (`Leaderboard_Vitorias_v1`, `Leaderboard_Pontos_v1`, `Leaderboard_Robux_v1`), atende `GetLeaderboardData` e renderiza o Top 10 em `Workspace.LeaderboardBoard` |
-| `ShopManager.luau` | Processa `ShopActionEvent` (`"Comprar"` e `"Equipar"`), validando preços diretamente de `EconomyConfig.PrecosSkins` |
-| `RobuxManager.luau` | Processa compras de Robux via `MarketplaceService.ProcessReceipt` consultando `EconomyConfig.ProdutosPontosMap` e `DoacoesMap` |
-| `AdminManager.luau` | Processa `AdminActionEvent` validando o `UserId` do administrador no servidor |
-| `Classes/Match.luau` | Orquestra uma partida completa: assentos, bots visuais (`BotDummy`), placar, contagem, estados e recompensas pós-partida |
-| `Classes/RoundManager.luau` | Gerencia cada Mão: corte, baralho, `ViraAtual`, distribuição, turnos, quedas, Mão de Onze e Mão de Ferro |
-| `Classes/TrucoHandler.luau` | Gerencia o desafio de Truco: request, response, timeout (`15s`) e votação de dupla humana |
-| `Classes/Bot.luau` | IA dos bots parametrizada por `BotConfig`: corte, jogada de turno, resposta a Truco e decisão de Mão de Onze |
-| `Classes/EventBroadcaster.luau` | Centraliza emissão de RemoteEvents do servidor para jogadores humanos |
-| `Utils/DeckManager.luau` | Cria baralho limpo de 40 cartas, embaralha (`Random.new()`), corta e define manilhas |
-| `Utils/RuleManager.luau` | Calcula força de carta (`CalcularForcaCarta`) e determina vencedor da Queda (`ObterVencedorRodada`) |
-| `Utils/AvatarManager.luau` | Busca avatares de amigos via `Players:GetFriendsAsync()` com cache de 5 minutos para vestir os Bots |
+| `Main.server.luau` | Entry point: inicializa `LiveConfigManager`, `PolicyManager`, `AnalyticsManager`, `ProgressionManager`, serviços de loja/ranking/admin, carimbos `BuildStamp`, listener `ServerRestartScheduled`, `TableManager` e `LobbyNPCManager` |
+| `TableManager.luau` | Cria instâncias de `Partida` (`Match`), valida payloads com `TokenBucket`, sanitiza nomes com `TextService`, gerencia QuickPlay/Salas Privadas, `TrocarDupla`, `CompletarComBots` e `SairMesa` |
+| `DataManager.luau` | Persistência segura em `TrucoData_v1` via `UpdateAsync` com `_SessionLock`, auto-save (`100s`), `BindToClose`, `ProcessarReciboAtomico` e mesclagem aditiva `_MesclarDocumento` preservando 100% dos registros legados |
+| `LeaderboardManager.luau` | Gerencia 3 `OrderedDataStore` (`Leaderboard_Vitorias_v1`, `Leaderboard_Pontos_v1`, `Leaderboard_Robux_v1`) com fila debounced (30s) e atualiza quadro/pódio 3D |
+| `ShopManager.luau` | Processa `ShopActionEvent` (`"Comprar"` e `"Equipar"`), validando preços de `EconomyConfig` com `TokenBucket` e registrando funis no `AnalyticsManager` |
+| `RobuxManager.luau` | Processa Developer Products via `MarketplaceService.ProcessReceipt` priorizando `CurrencySpent` e commit atômico antes de retornar `PurchaseGranted` |
+| `AdminManager.luau` | Processa `AdminActionEvent` validando `UserId` fixo (`164867918`) e limites `[1, 100000]` sem poluir ODS/Analytics |
+| `LobbyNPCManager.luau` | Controla NPCs do lobby (`Nick0369me` com animação R15 e `copinhodecocacola` com estados otimizados) |
+| `Analytics/AnalyticsManager.luau` | Encapsula `AnalyticsService` no servidor: Onboarding (8 passos), funis `MatchFlow`/`ShopCheckout`, Economia Source/Sink e Custom Events |
+| `ProgressionManager.luau` | Sequência diária UTC (7 dias), 3 missões diárias, recompensa única de tutorial (`+60` Pontos) e bônus por sequência de vitórias |
+| `PolicyManager.luau` | Consulta `PolicyService` por jogador e posse de GamePass VIP com suporte a Free Trial via `GetPassOwnershipAsync` |
+| `LiveConfigManager.luau` | Wrapper seguro sobre `ConfigService` com fallbacks locais para ajustes ao vivo sem republicar |
+| `Classes/Match.luau` | Orquestra partida completa: reservas atômicas, bots temporários drop-in, contagem, bônus de amigos e recompensas |
+| `Classes/RoundManager.luau` | Gerencia cada Mão: corte anti-NaN, árvore completa de Canga (RN-20), turnos com timeout AFK (25s), Mão de Onze e tokens opacos na Mão de Ferro |
+| `Classes/TrucoHandler.luau` | Gerencia desafios de Truco com trava de `PLAYING`/`AvaliandoQueda`, bloqueio de `12->12` e verificação de geração pós-wait |
+| `Classes/Bot.luau` | IA dos bots delegando decisões táticas para `BotBrain` sem race conditions (`TurnoToken`/`IDDesafio`) |
+| `Classes/EventBroadcaster.luau` | Centraliza emissão segura de RemoteEvents para jogadores humanos válidos |
+| `Utils/DeckManager.luau` | `--!strict`: cria baralho limpo de 40 cartas, embaralha (`Random.new()`), corta com clamp `[1, 3]` e define manilhas |
+| `Utils/RuleManager.luau` | `--!strict`: calcula força e determina vencedor da Queda tratando corretamente empates entre parceiros |
+| `Utils/AvatarManager.luau` | Busca avatares de amigos via `Players:GetFriendsAsync()` com `pcall`, cache de 5 min e limpeza em `PlayerRemoving` |
+| `Utils/TokenBucket.luau` | Rate-limiter token bucket + verificação de cooldown por `UserId` com limpeza em `PlayerRemoving` |
+| `Tests/TrucoUnitTests.luau` | Suíte de testes unitários Luau (13 suítes cobrindo regras, Canga, anti-cheat, Truco, `BotBrain`, `DataManager`, `ProgressionManager` e configs) |
 
 ### Cliente (`src/client/`)
 
 | Arquivo | Responsabilidade |
 |---------|-----------------|
-| `init.client.luau` | Entry point do cliente: inicializa `UIManager`, monitora assento do jogador (`TableVisuals`), escuta RemoteEvents, controla BGM em loop e verifica proximidade da `ZonaTutorial` |
-| `TableVisuals.luau` | Instancia cartas físicas 3D com `SurfaceGui` na pasta `CartasNaMesa` da mesa atual e anima o arremesso até o topo da mesa |
-| `UI/UIManager.luau` | Orquestrador da `ScreenGui` (`TrucoGui`): barra de menu lateral, menu de corte, opções Aberta/Coberta, botão `TRUCO!`, emotes, painel admin (`F4`), notificações e sinais `BillboardGui` |
-| `UI/HandUI.luau` | Renderiza as cartas na mão do jogador local com hover e seleção de jogada |
-| `UI/TableUI.luau` | Grade 2D central (`UIGridLayout`) exibindo as cartas jogadas na queda atual |
-| `UI/TrucoUI.luau` | Pop-up de desafio de Truco (`DESCER`, `FUGIR`, `AUMENTAR`) com barra de tempo e integração com `CameraManager` |
-| `UI/ScoreUI.luau` | HUD de cronômetro/status, placar (`JOGO: X x Y`), valor da mão (`VALE: N`), estatísticas de quedas e display da Vira |
-| `UI/ShopUI.luau` | Modal de Loja com abas **PONTOS** (skins via `EconomyConfig.Skins`) e **ROBUX** (produtos via `EconomyConfig.ProdutosRobux`) |
-| `UI/LeaderboardUI.luau` | Botão `🏆` na barra unificada e Modal de Ranking Global com abas (`Vitórias`, `Pontos`, `Apoiadores`) e card de desempenho próprio |
-| `UI/LobbyUI.luau` | Barra de lobby com `"▶ JOGAR AGORA"` (Quick Play), `"🃏 SALAS"`, modal de Matchmaking/Salas Públicas e Privadas, toasts e badge de código privado |
-| `UI/TutorialUI.luau` | Modal com carrossel de 6 slides explicando as regras do Truco Paulista |
-| `UI/CameraManager.luau` | Aplica zoom cinematográfico (`Enum.CameraType.Scriptable`) no autor do pedido de Truco e restaura após decisão |
-| `UI/SoundManager.luau` | Reproduz SFX pontuais (`Shuffle`, `Truco`, `CardPlay`, `Victory`) com suporte a toggle de mudo |
+| `init.client.luau` | Entry point do cliente: inicializa UI/Áudio, pré-carrega skins e slides, escuta RemoteEvents (`SEAT_SYNC`, `IRON_HAND_STARTED`, etc.) e prompt de notificações pós-vitória |
+| `TableVisuals.luau` | Renderiza cartas 3D em arco parabólico, burst/shake em manilhas, `ViraCard3D` reutilizável, gestos R15 e leques 3D com `WeldConstraint` |
+| `UI/UIManager.luau` | Orquestrador responsivo da `ScreenGui` (`TrucoGui`) com safe areas `TopbarInset`, banners de Canga/especiais, modal de Vitória/Derrota com confete e `ResetTotal()` |
+| `UI/HandUI.luau` | Renderiza leque de cartas com estado pendente otimista, suporte à Mão de Ferro oculta e tweens `TweenService` |
+| `UI/TableUI.luau` | Grade 2D opcional (`2D: OFF` por padrão) responsiva no centro/lateral |
+| `UI/TrucoUI.luau` | Modal animado de desafio de Truco com cores progressivas (3/6/9/12), suporte gamepad (`SelectedObject`) e barra regressiva |
+| `UI/ScoreUI.luau` | HUD de cronômetro, placar com punch-scale, valor da mão, histórico de quedas e display da Vira |
+| `UI/ShopUI.luau` | Modal de Loja sincronizado com `GetProductInfoAsync` e renderização dirty-flagged |
+| `UI/LeaderboardUI.luau` | Modal de Ranking Global com `rbxthumb://` e abas (`Vitórias`, `Pontos`, `Apoiadores`) |
+| `UI/LobbyUI.luau` | Barra de lobby (`JOGAR AGORA`, `SALAS`, `CONVIDAR`), controles de espera na mesa e modo Espectador (`ASSISTIR`) |
+| `UI/TutorialUI.luau` | Modal de boas-vindas e carrossel de 6 slides de regras integrado ao `GuideAvatar` |
+| `UI/CameraManager.luau` | Câmera tabletop com `Spherecast` anti-oclusão, câmera de tensão, tremor (`Tremer`) e modo Espectador |
+| `UI/SoundManager.luau` | Áudio mixado com `SoundGroup`s (`BGMGroup`, `SFXGroup` + compressor, `UIGroup`), ducking de BGM, fade de tensão, cap de 3 vozes e fontes 3D (`AudioPlayer`->`AudioFader`->`AudioEmitter` + `Wire`) |
 
 ### Shared (`src/shared/`)
 
 | Arquivo | Responsabilidade |
 |---------|-----------------|
-| `Configs/EconomyConfig.luau` | **Single Source of Truth**: recompensas PvP/PvE, catálogo de skins (`PrecosSkins`) e produtos Robux (`ProdutosPontosMap`, `DoacoesMap`, `ProdutosPrecoRobuxMap`) |
+| `Configs/EconomyConfig.luau` | **Single Source of Truth**: recompensas PvP/PvE, catálogo de skins (`Padrao`, `Praca`, `Rosa`, `Nacional`, `Estrela`) e produtos Robux (`ProdutosPontosMap`, `DoacoesMap`, `ProdutosPrecoRobuxMap`) |
 | `Configs/BotConfig.luau` | **Single Source of Truth**: tempos de pensamento/resposta e calibração de dificuldades (`Facil`, `Normal`, `Dificil`) |
 | `Configs/GameRulesConfig.luau` | **Single Source of Truth**: `MAX_PLAYERS`, `PONTOS_VITORIA_PARTIDA`, tempos limite, valores de Mão, parâmetros de Mão de Onze/Ferro, `States`, `StateDisplayNames` e `TEAMS` |
-| `CardSettings.luau` | Naipes, valores, coordenadas de spritesheet (`93x133`), registro de asset IDs das skins e `AplicarSkinCarta()` |
+| `Utils/BotBrain.luau` | Módulo puro de decisão tática para os Bots (escolha de menor carta vencedora, Truco/escalada e Mão de Onze) |
+| `CardSettings.luau` | Naipes, valores, coordenadas de spritesheet (`93x133`), skins (incluindo tint para `Praca`) e `AplicarSkinCarta()` |
 | `GameConfig.luau` | Módulo de retrocompatibilidade que reexporta constantes de `GameRulesConfig` |
-| `BotDummy.rbxm` | Modelo R15 base clonado pelo servidor para representar bots sentados |
+| `src/server/Assets/BotDummy.rbxm` | Modelo R15 base mapeado em `ServerScriptService.Assets.BotDummy` e clonado pelo servidor para bots |
 
 ---
 

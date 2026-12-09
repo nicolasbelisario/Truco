@@ -1,7 +1,13 @@
 local TweenService = game:GetService("TweenService")
-local CardSettings = require(game.ReplicatedStorage.Shared.CardSettings)
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CardSettings = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("CardSettings"))
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
+local SoundManager = require(script.Parent:WaitForChild("SoundManager"))
 
 local HandUI = {}
+
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 local painelMao
 local eMinhaVez = false
@@ -13,6 +19,8 @@ local filtroClique = nil -- function(card) -> boolean (usado no tutorial interat
 
 local cartasAtivas = {} -- lista ordenada de { wrapper, btn, card, baseZ, seloFrame, seloLbl, strokeManilha, tweenPulso }
 local connViewport = nil
+local cartaPendenteId = nil
+local tokenEnvioPendente = 0
 
 -- Callbacks injetados (D)
 local onJogarCarta    -- function(cardId, escondida)
@@ -21,7 +29,7 @@ local onOcultarOpcoes -- function()
 
 local TWEEN_LEQUE = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TWEEN_PULSO_MANILHA = TweenInfo.new(0.85, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
-local COR_OURO_MANILHA = Color3.fromRGB(255, 212, 55)
+local COR_OURO_MANILHA = C.Gold
 
 local function atualizarZIndexEntrada(item, zBase)
     if item.wrapper then item.wrapper.ZIndex = zBase end
@@ -34,6 +42,10 @@ local function limparDestaqueManilha(item)
     if item.tweenPulso then
         item.tweenPulso:Cancel()
         item.tweenPulso = nil
+    end
+    if item.tweenHover then
+        item.tweenHover:Cancel()
+        item.tweenHover = nil
     end
     if item.strokeManilha then
         item.strokeManilha:Destroy()
@@ -59,51 +71,39 @@ local function aplicarDestaqueManilha(item)
 
     if not infoManilha then return end
 
-    -- Borda brilhante dourada animada
+    -- Borda dourada pontuda pulsante
     local stroke = Instance.new("UIStroke")
     stroke.Name = "BordaManilha"
     stroke.Color = COR_OURO_MANILHA
-    stroke.Thickness = 2.8
-    stroke.Transparency = 0.05
+    stroke.Thickness = 3.2
+    stroke.Transparency = 0
     stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.LineJoinMode = Enum.LineJoinMode.Miter
     stroke.Parent = item.btn
 
-    local grad = Instance.new("UIGradient")
-    grad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 244, 155)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(250, 178, 25)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 244, 155)),
-    })
-    grad.Rotation = 35
-    grad.Parent = stroke
-
     local tweenPulso = TweenService:Create(stroke, TWEEN_PULSO_MANILHA, {
-        Thickness = 4.0,
-        Transparency = 0.25,
+        Thickness = 4.6,
+        Transparency = 0.2,
     })
     tweenPulso:Play()
 
-    -- Selo discreto no topo-centro da carta (ex.: ZAP ♣️, COPAS ♥️, ESPADAS ♠️, OUROS ♦️)
+    -- Selo retangular pontudo no topo-centro da carta (ZAP, COPAS, ESPADAS, OUROS — sem emojis)
     local selo = Instance.new("Frame")
     selo.Name = "SeloManilha"
     selo.AnchorPoint = Vector2.new(0.5, 0.5)
-    selo.Position = UDim2.new(0.5, 0, 0, -2)
-    selo.Size = UDim2.new(0.94, 0, 0.16, 0)
-    selo.BackgroundColor3 = Color3.fromRGB(22, 18, 10)
-    selo.BackgroundTransparency = 0.06
+    selo.Position = UDim2.new(0.5, 0, 0, -4)
+    selo.Size = UDim2.new(0.92, 0, 0.17, 0)
+    selo.BackgroundColor3 = infoManilha.CorFundo or C.Gold
+    selo.BackgroundTransparency = 0.04
     selo.BorderSizePixel = 0
     selo.ZIndex = (item.btn.ZIndex or 1) + 2
     selo.Parent = item.btn
-    Instance.new("UICorner", selo).CornerRadius = UDim.new(1, 0)
 
     local seloSizeCons = Instance.new("UISizeConstraint", selo)
-    seloSizeCons.MinSize = Vector2.new(54, 16)
-    seloSizeCons.MaxSize = Vector2.new(124, 22)
+    seloSizeCons.MinSize = Vector2.new(54, 18)
+    seloSizeCons.MaxSize = Vector2.new(172, 32)
 
-    local strokeSelo = Instance.new("UIStroke", selo)
-    strokeSelo.Color = COR_OURO_MANILHA
-    strokeSelo.Thickness = 1.4
-    strokeSelo.Transparency = 0.1
+    UITheme.AddBorder(selo, 2, C.Border, 0)
 
     local padSelo = Instance.new("UIPadding", selo)
     padSelo.PaddingLeft = UDim.new(0, 4)
@@ -117,14 +117,18 @@ local function aplicarDestaqueManilha(item)
     lblSelo.BackgroundTransparency = 1
     lblSelo.Text = infoManilha.Selo
     lblSelo.TextColor3 = infoManilha.CorTexto
-    lblSelo.Font = Enum.Font.GothamBlack
+    lblSelo.Font = F.Title
     lblSelo.TextScaled = true
     lblSelo.ZIndex = (item.btn.ZIndex or 1) + 3
     lblSelo.Parent = selo
 
+    local isLightText = (infoManilha.CorTexto.R + infoManilha.CorTexto.G + infoManilha.CorTexto.B) > 2.2
+    lblSelo.TextStrokeColor3 = C.Border
+    lblSelo.TextStrokeTransparency = isLightText and 0.2 or 1
+
     local limTexto = Instance.new("UITextSizeConstraint", lblSelo)
-    limTexto.MaxTextSize = 11
-    limTexto.MinTextSize = 7
+    limTexto.MaxTextSize = 16
+    limTexto.MinTextSize = 8
 
     item.strokeManilha = stroke
     item.tweenPulso = tweenPulso
@@ -135,10 +139,10 @@ end
 local function calcularDimensoesCarta()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-    local alturaAlvo = math.clamp(vp.Y * 0.23, 96, 166)
-    local larguraMax = math.clamp((vp.X * 0.54) / 2.65, 62, 118)
-    local largura = math.min(math.round(alturaAlvo * 0.699), math.round(larguraMax))
-    local altura = math.round(largura / 0.699)
+    local alturaAlvo = math.clamp(vp.Y * 0.23, 96, 260)
+    local larguraMax = math.clamp((vp.X * 0.54) / 2.65, 62, 185)
+    local largura = math.max(44, math.min(math.round(alturaAlvo * 0.699), math.round(larguraMax)))
+    local altura = math.max(44, math.round(largura / 0.699))
     return largura, altura, vp
 end
 
@@ -236,7 +240,8 @@ function HandUI.DefinirEstado(minhaVez, numQueda, truco, dados)
         local skin = dadosJogador.SkinEquipada or "Padrao"
         for _, item in ipairs(cartasAtivas) do
             if item.btn and item.btn.Parent and item.card then
-                CardSettings.AplicarSkinCarta(item.btn, item.card.Value, item.card.Suit, false, skin)
+                local oculta = (item.card.Oculta == true)
+                CardSettings.AplicarSkinCarta(item.btn, item.card.Value, item.card.Suit, oculta, skin)
             end
         end
     end
@@ -258,11 +263,12 @@ function HandUI.AdicionarCarta(card)
     local btn = Instance.new("ImageButton")
     btn.Name = card.idUnico
     btn.Size = UDim2.new(1, 0, 1, 0)
-    btn.Position = UDim2.new(0, 0, 0, 0)
+    btn.Position = UDim2.new(0, 0, 0.35, 0)
     btn.BackgroundTransparency = 1
-    CardSettings.AplicarSkinCarta(btn, card.Value, card.Suit, false, dadosJogador.SkinEquipada or "Padrao")
+    btn.BorderSizePixel = 0
+    local ehOculta = (card.Oculta == true)
+    CardSettings.AplicarSkinCarta(btn, card.Value, card.Suit, ehOculta, dadosJogador.SkinEquipada or "Padrao")
     btn.Parent = wrapper
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
     local entrada = {
         wrapper = wrapper,
@@ -273,9 +279,18 @@ function HandUI.AdicionarCarta(card)
         seloLbl = nil,
         strokeManilha = nil,
         tweenPulso = nil,
+        tweenHover = nil,
     }
     table.insert(cartasAtivas, entrada)
-    aplicarDestaqueManilha(entrada)
+    if not ehOculta then
+        aplicarDestaqueManilha(entrada)
+    end
+
+    SoundManager.Tocar("Draw")
+    entrada.tweenHover = TweenService:Create(btn, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0, 0, 0, 0),
+    })
+    entrada.tweenHover:Play()
 
     wrapper.AncestryChanged:Connect(function(_, novoPai)
         if not novoPai then
@@ -294,30 +309,92 @@ function HandUI.AdicionarCarta(card)
 
     btn.MouseEnter:Connect(function()
         atualizarZIndexEntrada(entrada, 20)
-        btn:TweenPosition(UDim2.new(0, 0, -0.18, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.16, true)
+        if entrada.tweenHover then entrada.tweenHover:Cancel() end
+        entrada.tweenHover = TweenService:Create(btn, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Position = UDim2.new(0, 0, -0.18, 0),
+        })
+        entrada.tweenHover:Play()
     end)
     btn.MouseLeave:Connect(function()
         atualizarZIndexEntrada(entrada, entrada.baseZ)
-        btn:TweenPosition(UDim2.new(0, 0, 0, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.16, true)
+        if entrada.tweenHover then entrada.tweenHover:Cancel() end
+        entrada.tweenHover = TweenService:Create(btn, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Position = UDim2.new(0, 0, 0, 0),
+        })
+        entrada.tweenHover:Play()
     end)
 
     btn.Activated:Connect(function()
         if not eMinhaVez then return end
         if trucoPendente then return end
+        if cartaPendenteId ~= nil then return end
         if filtroClique and not filtroClique(card) then return end
 
-        if numeroQuedaAtual >= 2 then
+        if numeroQuedaAtual >= 2 and card.Oculta ~= true then
             atualizarZIndexEntrada(entrada, 25)
             if onPedirOpcoes then onPedirOpcoes(btn, card, wrapper, onJogarCarta) end
         else
             eMinhaVez = false
+            HandUI.MarcarCartaPendente(card.idUnico)
             if onJogarCarta then onJogarCarta(card.idUnico, false) end
-            wrapper:Destroy()
             if onOcultarOpcoes then onOcultarOpcoes() end
         end
     end)
 
     reorganizarLeque(false)
+end
+
+function HandUI.MarcarCartaPendente(cardId)
+    cartaPendenteId = cardId
+    tokenEnvioPendente += 1
+    local meuToken = tokenEnvioPendente
+
+    for _, item in ipairs(cartasAtivas) do
+        if item.card and item.card.idUnico == cardId and item.btn and item.btn.Parent then
+            item.btn.Active = false
+            item.btn.ImageTransparency = 0.35
+            break
+        end
+    end
+
+    task.delay(3, function()
+        if tokenEnvioPendente == meuToken and cartaPendenteId == cardId then
+            HandUI.RestaurarCartaPendente()
+        end
+    end)
+end
+
+function HandUI.ConfirmarCartaJogada(cardId)
+    tokenEnvioPendente += 1
+    local alvoId = cardId or cartaPendenteId
+    cartaPendenteId = nil
+    if not alvoId then return end
+    for i = #cartasAtivas, 1, -1 do
+        local item = cartasAtivas[i]
+        if item.card and item.card.idUnico == alvoId and item.wrapper and item.wrapper.Parent then
+            item.wrapper:Destroy()
+            return
+        end
+    end
+end
+
+function HandUI.ConfirmarPrimeiraCartaPendente()
+    if not cartaPendenteId then return end
+    HandUI.ConfirmarCartaJogada(cartaPendenteId)
+end
+
+function HandUI.RestaurarCartaPendente()
+    tokenEnvioPendente += 1
+    if not cartaPendenteId then return end
+    local alvoId = cartaPendenteId
+    cartaPendenteId = nil
+    for _, item in ipairs(cartasAtivas) do
+        if item.card and item.card.idUnico == alvoId and item.btn and item.btn.Parent then
+            item.btn.Active = true
+            item.btn.ImageTransparency = 0
+            break
+        end
+    end
 end
 
 function HandUI.DefinirVira(vira)
@@ -327,7 +404,9 @@ function HandUI.DefinirVira(vira)
         valorViraAtual = vira
     end
     for _, item in ipairs(cartasAtivas) do
-        aplicarDestaqueManilha(item)
+        if item.card and item.card.Oculta ~= true then
+            aplicarDestaqueManilha(item)
+        end
         atualizarZIndexEntrada(item, item.baseZ)
     end
 end
@@ -346,6 +425,8 @@ function HandUI.ObterElementoCarta(cardId)
 end
 
 function HandUI.Limpar()
+    tokenEnvioPendente += 1
+    cartaPendenteId = nil
     for _, item in ipairs(cartasAtivas) do
         limparDestaqueManilha(item)
     end

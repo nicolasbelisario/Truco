@@ -3,7 +3,7 @@
     Partida tutorial interativa e scriptada contra bots (Issue #8).
     Utiliza os mesmos componentes de UI do jogo (ScoreUI, HandUI, TableUI, TrucoUI, BtnTruco),
     com card central grande da personagem guia (Workspace.Tutorial.copinhodecocacola) e
-    spotlight de tela inteira (vinheta escura recortada apenas onde o jogador deve clicar).
+    spotlight de tela inteira (vinheta recortada apenas onde o jogador deve clicar).
     Totalmente isolada do servidor: nunca dispara eventos de partida real nem altera ranking/economia.
 ]]
 
@@ -13,23 +13,15 @@ local TweenService = game:GetService("TweenService")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local GuideAvatar = require(script.Parent:WaitForChild("GuideAvatar"))
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
 
 local TutorialMatch = {}
 
--- ==========================================
--- DESIGN SYSTEM
--- ==========================================
-local BG_ESCURO  = Color3.fromRGB(18, 18, 26)
-local BG_BOTAO   = Color3.fromRGB(42, 42, 56)
-local ACENTO     = Color3.fromRGB(240, 160, 40)
-local OURO_VIVO  = Color3.fromRGB(255, 222, 72)
-local VERDE      = Color3.fromRGB(39, 174, 96)
-local AZUL       = Color3.fromRGB(48, 138, 218)
-local TEXTO_PRIM = Color3.new(1, 1, 1)
-local TEXTO_SEC  = Color3.fromRGB(195, 198, 212)
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 local TOTAL_PASSOS = 6
-local TRANSPARENCIA_VINHETA = 0.48
+local TRANSPARENCIA_VINHETA = 0.45
 
 local jogadorLocal = Players.LocalPlayer
 local painelTela = nil
@@ -122,14 +114,14 @@ local function definirVisibilidadeBaloesMesas(visivel)
 end
 
 -- ==========================================
--- SISTEMA DE SPOTLIGHT (VINHETA DE TELA INTEIRA) + HIGHLIGHT PULSANTE
+-- SISTEMA DE SPOTLIGHT (VINHETA DE TELA INTEIRA) + HIGHLIGHT PULSANTE PONTUDO
 -- ==========================================
 
 local function criarVinhetaSpotlight()
     local function criarPainel(nome)
         local p = Instance.new("Frame")
         p.Name = nome
-        p.BackgroundColor3 = Color3.new(0, 0, 0)
+        p.BackgroundColor3 = Color3.fromRGB(20, 18, 16)
         p.BackgroundTransparency = 1
         p.BorderSizePixel = 0
         p.Visible = false
@@ -194,23 +186,19 @@ local function atualizarRecorteVinheta(x1, y1, x2, y2, telaW, telaH)
     local cy2 = math.clamp(math.ceil(y2), cy1, telaH)
     local hMeio = math.max(0, cy2 - cy1)
 
-    -- Topo: largura inteira, do y=0 até y=cy1
     vinhetaPaineis.Top.Position = UDim2.new(0, 0, 0, 0)
     vinhetaPaineis.Top.Size     = UDim2.new(0, telaW, 0, cy1)
     vinhetaPaineis.Top.Visible  = (cy1 > 0)
 
-    -- Base: largura inteira, do y=cy2 até telaH
     local hBase = math.max(0, telaH - cy2)
     vinhetaPaineis.Bottom.Position = UDim2.new(0, 0, 0, cy2)
     vinhetaPaineis.Bottom.Size     = UDim2.new(0, telaW, 0, hBase)
     vinhetaPaineis.Bottom.Visible  = (hBase > 0)
 
-    -- Esquerda: altura do recorte, do x=0 até x=cx1
     vinhetaPaineis.Left.Position = UDim2.new(0, 0, 0, cy1)
     vinhetaPaineis.Left.Size     = UDim2.new(0, cx1, 0, hMeio)
     vinhetaPaineis.Left.Visible  = (cx1 > 0 and hMeio > 0)
 
-    -- Direita: altura do recorte, do x=cx2 até telaW
     local wDir = math.max(0, telaW - cx2)
     vinhetaPaineis.Right.Position = UDim2.new(0, cx2, 0, cy1)
     vinhetaPaineis.Right.Size     = UDim2.new(0, wDir, 0, hMeio)
@@ -220,36 +208,34 @@ end
 local function criarSlotHighlight(idx)
     local box = Instance.new("Frame")
     box.Name = "TutorialHighlight_" .. idx
-    box.BackgroundColor3 = OURO_VIVO
-    box.BackgroundTransparency = 0.92
+    box.BackgroundColor3 = C.Gold
+    box.BackgroundTransparency = 0.88
     box.BorderSizePixel = 0
     box.Visible = false
     box.Active = false
     box.ZIndex = 175
     box.Parent = camadaTutorial
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 12)
 
     local stroke = Instance.new("UIStroke", box)
-    stroke.Color = OURO_VIVO
-    stroke.Thickness = 3.8
-    stroke.Transparency = 0.04
+    stroke.Color = C.Gold
+    stroke.Thickness = 4
+    stroke.Transparency = 0
+    stroke.LineJoinMode = Enum.LineJoinMode.Miter
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
     local badge = Instance.new("Frame")
     badge.Name = "BadgeHighlight"
     badge.AutomaticSize = Enum.AutomaticSize.X
-    badge.Size = UDim2.new(0, 0, 0, 30)
+    badge.Size = UDim2.new(0, 0, 0, 32)
     badge.AnchorPoint = Vector2.new(0.5, 1)
     badge.Position = UDim2.new(0.5, 0, 0, -10)
-    badge.BackgroundColor3 = Color3.fromRGB(20, 18, 10)
-    badge.BackgroundTransparency = 0.03
+    badge.BackgroundColor3 = C.Gold
+    badge.BackgroundTransparency = 0.04
     badge.BorderSizePixel = 0
     badge.ZIndex = 178
     badge.Parent = box
-    Instance.new("UICorner", badge).CornerRadius = UDim.new(1, 0)
 
-    local strokeBadge = Instance.new("UIStroke", badge)
-    strokeBadge.Color = OURO_VIVO
-    strokeBadge.Thickness = 1.8
+    UITheme.AddBorder(badge, 2.5, C.Border, 0)
 
     local padBadge = Instance.new("UIPadding", badge)
     padBadge.PaddingLeft = UDim.new(0, 12)
@@ -263,16 +249,16 @@ local function criarSlotHighlight(idx)
     badgeLbl.Size = UDim2.new(0, 0, 1, 0)
     badgeLbl.BackgroundTransparency = 1
     badgeLbl.Text = ""
-    badgeLbl.TextColor3 = OURO_VIVO
-    badgeLbl.Font = Enum.Font.GothamBlack
-    badgeLbl.TextSize = 14
+    badgeLbl.TextColor3 = C.Ink
+    badgeLbl.Font = F.Title
+    badgeLbl.TextSize = 15
     badgeLbl.ZIndex = 179
     badgeLbl.Parent = badge
 
     local tweenPulso = TweenService:Create(
         stroke,
         TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-        { Thickness = 5.6, Transparency = 0.32 }
+        { Thickness = 6, Transparency = 0.28 }
     )
     tweenPulso:Play()
 
@@ -315,7 +301,7 @@ local function atualizarPosicoesHighlights()
                 -- Mantém o badge sempre dentro da tela e longe do botão "Pular Tutorial"
                 local anchorX = 0.5
                 local posXScale = 0.5
-                if (relX + larg) > (tamanhoTela.X - 125) then
+                if (relX + larg) > (tamanhoTela.X - 135) then
                     anchorX = 1
                     posXScale = 1
                 elseif relX < 105 then
@@ -389,28 +375,26 @@ local function calcularAlvoCardGuia()
     local larg, alt, retrW, retrH, fontPasso, fontFala, fontBtn, fontPill, altBtn
     if ehCompacto then
         larg = math.clamp(math.floor(vp.X * 0.92), 300, 440)
-        alt = 144
-        retrW, retrH = 86, 110
-        fontPasso, fontFala, fontBtn, fontPill, altBtn = 12, 14, 14, 12, 32
+        alt = 148
+        retrW, retrH = 86, 112
+        fontPasso, fontFala, fontBtn, fontPill, altBtn = 12, 14, 14, 12, 34
     elseif ehMedio then
         larg = math.clamp(math.floor(vp.X * 0.56), 440, 520)
-        alt = 160
-        retrW, retrH = 104, 130
+        alt = 166
+        retrW, retrH = 104, 132
         fontPasso, fontFala, fontBtn, fontPill, altBtn = 13, 16, 15, 13, 36
     else
-        larg = math.clamp(math.floor(vp.X * 0.44), 500, 580)
-        alt = 178
-        retrW, retrH = 118, 144
-        fontPasso, fontFala, fontBtn, fontPill, altBtn = 14, 18, 16, 14, 38
+        larg = math.clamp(math.floor(vp.X * 0.45), 500, 590)
+        alt = 184
+        retrW, retrH = 118, 146
+        fontPasso, fontFala, fontBtn, fontPill, altBtn = 14, 17, 16, 14, 38
     end
 
     local posAlvo, anchorAlvo
     if posicaoCardModo == "topoCentro" then
-        -- Centro-superior: deixa a carta jogada na mesa e o menu Aberta/Coberta 100% livres
         anchorAlvo = Vector2.new(0.5, 0)
         posAlvo = UDim2.new(0.5, 0, 0, ehCompacto and 46 or 54)
     elseif posicaoCardModo == "abaixoTruco" then
-        -- Logo abaixo do modal de desafio de Truco, bem no centro visual da tela
         local yBase = math.floor(vp.Y * 0.43)
         if hooks and hooks.obterPainelTrucoUI then
             local painelTruco = hooks.obterPainelTrucoUI()
@@ -422,7 +406,6 @@ local function calcularAlvoCardGuia()
         anchorAlvo = Vector2.new(0.5, 0)
         posAlvo = UDim2.new(0.5, 0, 0, yBase)
     else
-        -- Centro da tela (acima do leque de cartas)
         anchorAlvo = Vector2.new(0.5, 0.5)
         posAlvo = UDim2.new(0.5, 0, 0.42, 0)
     end
@@ -469,8 +452,8 @@ local function atualizarLayoutResponsivo(animarPosicao)
     end
     if conteudoFala then
         local xTexto = cfg.retrW + 24
-        conteudoFala.Size = UDim2.new(1, -(xTexto + 14), 1, -22)
-        conteudoFala.Position = UDim2.new(0, xTexto, 0, 16)
+        conteudoFala.Size = UDim2.new(1, -(xTexto + 14), 1, -24)
+        conteudoFala.Position = UDim2.new(0, xTexto, 0, 18)
     end
 
     if lblPassoGuia then lblPassoGuia.TextSize = cfg.fontPasso end
@@ -483,7 +466,7 @@ local function atualizarLayoutResponsivo(animarPosicao)
         btnContinuarGuia.TextSize = cfg.fontBtn
     end
     if pillAcaoGuia then
-        pillAcaoGuia.Size = UDim2.new(1, 0, 0, math.max(28, cfg.altBtn - 6))
+        pillAcaoGuia.Size = UDim2.new(1, 0, 0, math.max(30, cfg.altBtn - 4))
         pillAcaoGuia.TextSize = cfg.fontPill
     end
 end
@@ -501,7 +484,7 @@ local function atualizarFalaGuia(passoNum, tituloPasso, fala, textoBotaoContinua
     end
 
     cardGuia.Visible = true
-    lblPassoGuia.Text = string.format("PASSO %d/%d  •  %s", passoNum, TOTAL_PASSOS, string.upper(tituloPasso))
+    lblPassoGuia.Text = string.format("PASSO %d/%d  |  %s", passoNum, TOTAL_PASSOS, string.upper(tituloPasso))
     lblFalaGuia.Text = fala
 
     local frac = math.clamp(passoNum / TOTAL_PASSOS, 0.08, 1)
@@ -539,33 +522,26 @@ local function criarUI()
     camadaTutorial.ZIndex = 170
     camadaTutorial.Parent = painelTela
 
-    -- Máscara de vinheta escura (4 painéis recortando apenas onde o jogador precisa clicar)
+    -- Máscara de vinheta (4 painéis recortando apenas onde o jogador precisa clicar)
     criarVinhetaSpotlight()
 
     -- 2 slots de highlight simultâneos (ex.: Vira + Carta Manilha)
     table.insert(highlightSlots, criarSlotHighlight(1))
     table.insert(highlightSlots, criarSlotHighlight(2))
 
-    -- Botão discreto de pular no topo direito (sempre acessível acima da vinheta)
+    -- Botão de pular no topo direito respeitando Safe Area / TopbarInset
+    local GuiService = game:GetService("GuiService")
+    local insetTop = math.max(GuiService:GetGuiInset().Y, 54)
     btnPularTopo = Instance.new("TextButton")
     btnPularTopo.Name = "BtnPularTutorialTopo"
-    btnPularTopo.Size = UDim2.new(0, 152, 0, 36)
-    btnPularTopo.Position = UDim2.new(1, -16, 0, 12)
+    btnPularTopo.Size = UDim2.new(0, 146, 0, 36)
+    btnPularTopo.Position = UDim2.new(1, -16, 0, insetTop + 8)
     btnPularTopo.AnchorPoint = Vector2.new(1, 0)
-    btnPularTopo.BackgroundColor3 = BG_ESCURO
-    btnPularTopo.BackgroundTransparency = 0.08
-    btnPularTopo.Text = "⏭ Pular Tutorial"
-    btnPularTopo.TextColor3 = TEXTO_SEC
-    btnPularTopo.Font = Enum.Font.GothamBold
-    btnPularTopo.TextSize = 14
-    btnPularTopo.AutoButtonColor = true
+    btnPularTopo.Text = "PULAR TUTORIAL"
+    btnPularTopo.TextSize = 13
     btnPularTopo.ZIndex = 190
     btnPularTopo.Parent = camadaTutorial
-    Instance.new("UICorner", btnPularTopo).CornerRadius = UDim.new(1, 0)
-
-    local strokePular = Instance.new("UIStroke", btnPularTopo)
-    strokePular.Color = Color3.fromRGB(105, 105, 128)
-    strokePular.Thickness = 1.4
+    UITheme.StyleButton(btnPularTopo, "neutral", { transparency = 0.12, borderThickness = 2.5 })
 
     btnPularTopo.Activated:Connect(function()
         if hooks and hooks.marcarTutorialVisto then
@@ -574,50 +550,45 @@ local function criarUI()
         TutorialMatch.Encerrar()
     end)
 
-    -- Card Central Grande da Guia (copinhodecocacola)
+    -- Card Central Grande da Guia (copinhodecocacola) — claro, meio transparente, pontudo
     cardGuia = Instance.new("Frame")
     cardGuia.Name = "CardGuiaTutorial"
-    cardGuia.Size = UDim2.new(0, 540, 0, 178)
+    cardGuia.Size = UDim2.new(0, 550, 0, 184)
     cardGuia.Position = UDim2.new(0.5, 0, 0.42, 0)
     cardGuia.AnchorPoint = Vector2.new(0.5, 0.5)
-    cardGuia.BackgroundColor3 = BG_ESCURO
-    cardGuia.BackgroundTransparency = 0.04
-    cardGuia.BorderSizePixel = 0
     cardGuia.Active = true
     cardGuia.ZIndex = 180
     cardGuia.Parent = camadaTutorial
-    Instance.new("UICorner", cardGuia).CornerRadius = UDim.new(0, 18)
 
-    local strokeCard = Instance.new("UIStroke", cardGuia)
-    strokeCard.Color = ACENTO
-    strokeCard.Thickness = 2.4
-    strokeCard.Transparency = 0.08
+    UITheme.ApplyPanel(cardGuia, {
+        transparency = 0.08,
+        borderThickness = 3,
+    })
 
-    -- Trilho de progresso no topo do card
+    -- Trilho de progresso pontudo no topo do card
     local trilhoProg = Instance.new("Frame")
     trilhoProg.Name = "TrilhoProgresso"
-    trilhoProg.Size = UDim2.new(1, -28, 0, 5)
-    trilhoProg.Position = UDim2.new(0, 14, 0, 7)
-    trilhoProg.BackgroundColor3 = Color3.fromRGB(48, 48, 64)
+    trilhoProg.Size = UDim2.new(1, -24, 0, 8)
+    trilhoProg.Position = UDim2.new(0, 12, 0, 6)
+    trilhoProg.BackgroundColor3 = C.PaperSoft
     trilhoProg.BorderSizePixel = 0
     trilhoProg.ZIndex = 181
     trilhoProg.Parent = cardGuia
-    Instance.new("UICorner", trilhoProg).CornerRadius = UDim.new(1, 0)
+    UITheme.AddBorder(trilhoProg, 1.5, C.Border, 0)
 
     barraProgresso = Instance.new("Frame")
     barraProgresso.Name = "BarraProgresso"
     barraProgresso.Size = UDim2.new(0.16, 0, 1, 0)
-    barraProgresso.BackgroundColor3 = ACENTO
+    barraProgresso.BackgroundColor3 = C.Gold
     barraProgresso.BorderSizePixel = 0
     barraProgresso.ZIndex = 182
     barraProgresso.Parent = trilhoProg
-    Instance.new("UICorner", barraProgresso).CornerRadius = UDim.new(1, 0)
 
     -- Retrato 3D da personagem da barraca do tutorial (copinhodecocacola)
     retratoGuia = GuideAvatar.CriarRetrato(cardGuia, {
         Name = "RetratoCopinhoGuia",
-        Size = UDim2.new(0, 118, 0, 144),
-        Position = UDim2.new(0, 12, 0.5, 4),
+        Size = UDim2.new(0, 118, 0, 146),
+        Position = UDim2.new(0, 12, 0.5, 5),
         AnchorPoint = Vector2.new(0, 0.5),
         ZIndex = 182,
         MostrarTag = true,
@@ -628,8 +599,8 @@ local function criarUI()
     -- Área de texto e botão à direita do retrato
     local conteudoTexto = Instance.new("Frame")
     conteudoTexto.Name = "ConteudoFala"
-    conteudoTexto.Size = UDim2.new(1, -156, 1, -22)
-    conteudoTexto.Position = UDim2.new(0, 142, 0, 16)
+    conteudoTexto.Size = UDim2.new(1, -156, 1, -24)
+    conteudoTexto.Position = UDim2.new(0, 142, 0, 18)
     conteudoTexto.BackgroundTransparency = 1
     conteudoTexto.ZIndex = 182
     conteudoTexto.Parent = cardGuia
@@ -639,9 +610,9 @@ local function criarUI()
     lblPassoGuia.Size = UDim2.new(1, 0, 0, 22)
     lblPassoGuia.Position = UDim2.new(0, 0, 0, 0)
     lblPassoGuia.BackgroundTransparency = 1
-    lblPassoGuia.Text = "PASSO 1/6 • O OBJETIVO"
-    lblPassoGuia.TextColor3 = ACENTO
-    lblPassoGuia.Font = Enum.Font.GothamBlack
+    lblPassoGuia.Text = "PASSO 1/6  |  O OBJETIVO"
+    lblPassoGuia.TextColor3 = C.GoldLip
+    lblPassoGuia.Font = F.Title
     lblPassoGuia.TextSize = 14
     lblPassoGuia.TextXAlignment = Enum.TextXAlignment.Left
     lblPassoGuia.TextTruncate = Enum.TextTruncate.AtEnd
@@ -654,9 +625,9 @@ local function criarUI()
     lblFalaGuia.Position = UDim2.new(0, 0, 0, 23)
     lblFalaGuia.BackgroundTransparency = 1
     lblFalaGuia.Text = ""
-    lblFalaGuia.TextColor3 = TEXTO_PRIM
-    lblFalaGuia.Font = Enum.Font.GothamMedium
-    lblFalaGuia.TextSize = 18
+    lblFalaGuia.TextColor3 = C.Ink
+    lblFalaGuia.Font = F.Body
+    lblFalaGuia.TextSize = 17
     lblFalaGuia.TextWrapped = true
     lblFalaGuia.TextXAlignment = Enum.TextXAlignment.Left
     lblFalaGuia.TextYAlignment = Enum.TextYAlignment.Top
@@ -668,16 +639,12 @@ local function criarUI()
     btnContinuarGuia.Size = UDim2.new(1, 0, 0, 38)
     btnContinuarGuia.Position = UDim2.new(0, 0, 1, -2)
     btnContinuarGuia.AnchorPoint = Vector2.new(0, 1)
-    btnContinuarGuia.BackgroundColor3 = VERDE
     btnContinuarGuia.Text = "CONTINUAR >"
-    btnContinuarGuia.TextColor3 = TEXTO_PRIM
-    btnContinuarGuia.Font = Enum.Font.GothamBlack
     btnContinuarGuia.TextSize = 16
-    btnContinuarGuia.AutoButtonColor = true
     btnContinuarGuia.Visible = false
     btnContinuarGuia.ZIndex = 185
     btnContinuarGuia.Parent = conteudoTexto
-    Instance.new("UICorner", btnContinuarGuia).CornerRadius = UDim.new(0, 10)
+    UITheme.StyleButton(btnContinuarGuia, "green", { transparency = 0.04, borderThickness = 2.5 })
 
     btnContinuarGuia.Activated:Connect(function()
         local cb = onContinuarCallback
@@ -687,46 +654,40 @@ local function criarUI()
 
     pillAcaoGuia = Instance.new("TextLabel")
     pillAcaoGuia.Name = "PillAcao"
-    pillAcaoGuia.Size = UDim2.new(1, 0, 0, 32)
+    pillAcaoGuia.Size = UDim2.new(1, 0, 0, 34)
     pillAcaoGuia.Position = UDim2.new(0, 0, 1, -2)
     pillAcaoGuia.AnchorPoint = Vector2.new(0, 1)
-    pillAcaoGuia.BackgroundColor3 = Color3.fromRGB(48, 38, 14)
-    pillAcaoGuia.BackgroundTransparency = 0.08
-    pillAcaoGuia.Text = "👆 Faça a ação destacada"
-    pillAcaoGuia.TextColor3 = OURO_VIVO
-    pillAcaoGuia.Font = Enum.Font.GothamBold
+    pillAcaoGuia.Text = "Faça a ação destacada"
     pillAcaoGuia.TextSize = 14
     pillAcaoGuia.Visible = false
     pillAcaoGuia.ZIndex = 184
     pillAcaoGuia.Parent = conteudoTexto
-    Instance.new("UICorner", pillAcaoGuia).CornerRadius = UDim.new(0, 9)
-    local strokePill = Instance.new("UIStroke", pillAcaoGuia)
-    strokePill.Color = ACENTO
-    strokePill.Thickness = 1.2
+    UITheme.StyleBadge(pillAcaoGuia, C.GoldSoft, C.Ink, 2)
 
     -- Modal Final de Conclusão do Tutorial
     modalConclusao = Instance.new("Frame")
     modalConclusao.Name = "ModalConclusaoTutorial"
-    modalConclusao.Size = UDim2.new(0.92, 0, 0, 340)
+    modalConclusao.Size = UDim2.new(0.92, 0, 0.86, 0)
     modalConclusao.Position = UDim2.new(0.5, 0, 0.5, 0)
     modalConclusao.AnchorPoint = Vector2.new(0.5, 0.5)
-    modalConclusao.BackgroundColor3 = BG_ESCURO
     modalConclusao.Visible = false
     modalConclusao.ZIndex = 195
     modalConclusao.Parent = camadaTutorial
-    Instance.new("UICorner", modalConclusao).CornerRadius = UDim.new(0, 18)
+
+    UITheme.ApplyPanel(modalConclusao, {
+        transparency = 0.08,
+        borderThickness = 3,
+    })
 
     local sizeCons = Instance.new("UISizeConstraint", modalConclusao)
-    sizeCons.MaxSize = Vector2.new(520, 360)
+    sizeCons.MaxSize = Vector2.new(530, 358)
 
-    local strokeFim = Instance.new("UIStroke", modalConclusao)
-    strokeFim.Color = ACENTO
-    strokeFim.Thickness = 2.2
+    UITheme.CreateHeaderBar(modalConclusao, "TUTORIAL CONCLUÍDO!", C.Green, 48, 196)
 
     retratoConclusao = GuideAvatar.CriarRetrato(modalConclusao, {
         Name = "RetratoConclusao",
-        Size = UDim2.new(0, 122, 0, 146),
-        Position = UDim2.new(0, 18, 0, 22),
+        Size = UDim2.new(0, 120, 0, 142),
+        Position = UDim2.new(0, 18, 0, 62),
         AnchorPoint = Vector2.new(0, 0),
         ZIndex = 196,
         MostrarTag = true,
@@ -734,26 +695,24 @@ local function criarUI()
         FieldOfView = 36,
     })
 
-    local tituloFim = Instance.new("TextLabel", modalConclusao)
-    tituloFim.Size = UDim2.new(1, -166, 0, 36)
-    tituloFim.Position = UDim2.new(0, 152, 0, 22)
-    tituloFim.BackgroundTransparency = 1
-    tituloFim.Text = "🎉 TUTORIAL CONCLUÍDO!"
-    tituloFim.TextColor3 = OURO_VIVO
-    tituloFim.Font = Enum.Font.GothamBlack
-    tituloFim.TextSize = 22
-    tituloFim.TextXAlignment = Enum.TextXAlignment.Left
-    tituloFim.TextScaled = true
-    tituloFim.ZIndex = 197
-    Instance.new("UITextSizeConstraint", tituloFim).MaxTextSize = 23
+    local caixaFim = Instance.new("Frame", modalConclusao)
+    caixaFim.Size = UDim2.new(1, -166, 0, 142)
+    caixaFim.Position = UDim2.new(0, 150, 0, 62)
+    caixaFim.ZIndex = 196
+    UITheme.ApplyCard(caixaFim, { bg = C.Card, transparency = 0.08, borderThickness = 2 })
 
-    local textoFim = Instance.new("TextLabel", modalConclusao)
-    textoFim.Size = UDim2.new(1, -166, 0, 112)
-    textoFim.Position = UDim2.new(0, 152, 0, 62)
+    local padFim = Instance.new("UIPadding", caixaFim)
+    padFim.PaddingTop = UDim.new(0, 10)
+    padFim.PaddingBottom = UDim.new(0, 10)
+    padFim.PaddingLeft = UDim.new(0, 12)
+    padFim.PaddingRight = UDim.new(0, 12)
+
+    local textoFim = Instance.new("TextLabel", caixaFim)
+    textoFim.Size = UDim2.new(1, 0, 1, 0)
     textoFim.BackgroundTransparency = 1
     textoFim.Text = "Mandou bem demais! Agora você já sabe identificar Manilhas, jogar cartas, gritar TRUCO e puxar SEIS!\n\nQue tal testar tudo em uma partida real contra bots na Mesa Solo?"
-    textoFim.TextColor3 = TEXTO_PRIM
-    textoFim.Font = Enum.Font.GothamMedium
+    textoFim.TextColor3 = C.Ink
+    textoFim.Font = F.Body
     textoFim.TextSize = 16
     textoFim.TextWrapped = true
     textoFim.TextXAlignment = Enum.TextXAlignment.Left
@@ -763,16 +722,12 @@ local function criarUI()
     local btnIrSolo = Instance.new("TextButton", modalConclusao)
     btnIrSolo.Name = "BtnIrMesaSoloFim"
     btnIrSolo.Size = UDim2.new(1, -36, 0, 46)
-    btnIrSolo.Position = UDim2.new(0.5, 0, 1, -116)
+    btnIrSolo.Position = UDim2.new(0.5, 0, 1, -118)
     btnIrSolo.AnchorPoint = Vector2.new(0.5, 0)
-    btnIrSolo.BackgroundColor3 = VERDE
-    btnIrSolo.Text = "🤖 JOGAR NA MESA SOLO (1v3)"
-    btnIrSolo.TextColor3 = TEXTO_PRIM
-    btnIrSolo.Font = Enum.Font.GothamBlack
+    btnIrSolo.Text = "JOGAR NA MESA SOLO (1v3)"
     btnIrSolo.TextSize = 16
-    btnIrSolo.AutoButtonColor = true
     btnIrSolo.ZIndex = 197
-    Instance.new("UICorner", btnIrSolo).CornerRadius = UDim.new(0, 10)
+    UITheme.StyleButton(btnIrSolo, "green", { transparency = 0.04, borderThickness = 2.5 })
     btnIrSolo.Activated:Connect(function()
         TutorialMatch.Encerrar()
         if hooks and hooks.irParaMesaSolo then
@@ -783,15 +738,11 @@ local function criarUI()
     local btnRegras = Instance.new("TextButton", modalConclusao)
     btnRegras.Name = "BtnVerRegrasFim"
     btnRegras.Size = UDim2.new(0.47, -14, 0, 40)
-    btnRegras.Position = UDim2.new(0, 18, 1, -58)
-    btnRegras.BackgroundColor3 = AZUL
-    btnRegras.Text = "📖 GUIA DE REGRAS"
-    btnRegras.TextColor3 = TEXTO_PRIM
-    btnRegras.Font = Enum.Font.GothamBold
+    btnRegras.Position = UDim2.new(0, 18, 1, -60)
+    btnRegras.Text = "GUIA DE REGRAS"
     btnRegras.TextSize = 14
-    btnRegras.AutoButtonColor = true
     btnRegras.ZIndex = 197
-    Instance.new("UICorner", btnRegras).CornerRadius = UDim.new(0, 10)
+    UITheme.StyleButton(btnRegras, "blue", { transparency = 0.06, borderThickness = 2 })
     btnRegras.Activated:Connect(function()
         TutorialMatch.Encerrar()
         if hooks and hooks.abrirSlidesRegras then
@@ -802,16 +753,12 @@ local function criarUI()
     local btnLobby = Instance.new("TextButton", modalConclusao)
     btnLobby.Name = "BtnVoltarLobbyFim"
     btnLobby.Size = UDim2.new(0.47, -14, 0, 40)
-    btnLobby.Position = UDim2.new(1, -18, 1, -58)
+    btnLobby.Position = UDim2.new(1, -18, 1, -60)
     btnLobby.AnchorPoint = Vector2.new(1, 0)
-    btnLobby.BackgroundColor3 = BG_BOTAO
     btnLobby.Text = "VOLTAR AO LOBBY"
-    btnLobby.TextColor3 = TEXTO_PRIM
-    btnLobby.Font = Enum.Font.GothamBold
     btnLobby.TextSize = 14
-    btnLobby.AutoButtonColor = true
     btnLobby.ZIndex = 197
-    Instance.new("UICorner", btnLobby).CornerRadius = UDim.new(0, 10)
+    UITheme.StyleButton(btnLobby, "neutral", { transparency = 0.10, borderThickness = 2 })
     btnLobby.Activated:Connect(function()
         TutorialMatch.Encerrar()
     end)
@@ -843,14 +790,18 @@ local function finalizarComCelebracao(minhaSessao)
     hooks.limparMesa()
     hooks.definirFiltroCliqueCarta(nil)
 
-    if hooks.marcarTutorialVisto then
+    if hooks.concluirTutorial then
+        hooks.concluirTutorial()
+    elseif hooks.marcarTutorialVisto then
         hooks.marcarTutorialVisto()
     end
 
     cardGuia.Visible = false
     btnPularTopo.Visible = false
+    if retratoGuia then retratoGuia:DefinirAtivo(false) end
     modalConclusao.Visible = true
     if retratoConclusao then
+        retratoConclusao:DefinirAtivo(true)
         retratoConclusao:PulsarFala()
     end
     hooks.tocarSom("Victory")
@@ -869,7 +820,7 @@ local function iniciarMao2Scriptada(minhaSessao)
     hooks.definirVira("A", "Espadas")
     hooks.atualizarValorRodada(1)
     hooks.atualizarEstatisticas("Bot Parceiro", 0, 0, {})
-    hooks.atualizarStatus("Mão 2 — Nova Vira!", Color3.fromRGB(255, 255, 255))
+    hooks.atualizarStatus("Mão 2 - Nova Vira!", C.White)
 
     hooks.adicionarCartaMao({ idUnico = "2_Copas", Value = "2", Suit = "Copas", ManilhaStrength = 3 })
     hooks.adicionarCartaMao({ idUnico = "3_Paus",  Value = "3", Suit = "Paus",  ManilhaStrength = 0 })
@@ -880,17 +831,17 @@ local function iniciarMao2Scriptada(minhaSessao)
 
     local cartaCopas = hooks.obterElementoCarta("2_Copas")
     definirHighlights({
-        { alvo = hooks.obterPainelVira(), texto = "👀 NOVA MANILHA: 2" },
-        { alvo = cartaCopas,              texto = "✨ COPAS ♥️!" },
+        { alvo = hooks.obterPainelVira(), texto = "NOVA MANILHA: 2" },
+        { alvo = cartaCopas,              texto = "MANILHA DE COPAS!" },
     }, false)
 
     atualizarFalaGuia(
         6,
         "PUXANDO UM SEIS!",
-        "Nova Mão! A Vira virou Ás, então a Manilha agora é 2 — e seu 2 de Copas já brilhou! Espera... o Rival vai falar!",
+        "Nova Mão! A Vira virou Ás, então a Manilha agora é 2 - e seu 2 de Copas já brilhou! Espera... o Rival vai falar!",
         nil,
         nil,
-        "⏳ Aguarde o Rival...",
+        "Aguarde o Rival...",
         "centro"
     )
 
@@ -899,7 +850,7 @@ local function iniciarMao2Scriptada(minhaSessao)
     -- Bot Rival 1 grita TRUCO! (3 pontos) -> Jogador vai puxar SEIS!
     etapaAtual = "AGUARDANDO_PUXAR_SEIS"
     hooks.tocarSom("Truco")
-    hooks.atualizarStatus("TRUCO! Vale 3", Color3.fromRGB(255, 210, 70))
+    hooks.atualizarStatus("TRUCO! Vale 3", C.Gold)
 
     hooks.mostrarDesafioTruco(3, "Bot Rival 1", function(resposta)
         if not ativo or sessaoId ~= minhaSessao or etapaAtual ~= "AGUARDANDO_PUXAR_SEIS" then return end
@@ -910,7 +861,7 @@ local function iniciarMao2Scriptada(minhaSessao)
         hooks.ocultarDesafioTruco()
         hooks.tocarSom("Truco")
         hooks.atualizarValorRodada(3)
-        hooks.atualizarStatus("SEIS!! Vale 6", Color3.fromRGB(255, 215, 60))
+        hooks.atualizarStatus("SEIS!! Vale 6", C.Gold)
 
         atualizarFalaGuia(
             6,
@@ -918,7 +869,7 @@ local function iniciarMao2Scriptada(minhaSessao)
             "ISSO AÍ!! Você puxou SEIS (6 pontos)! Agora o rival precisa aceitar, aumentar pra 9 ou correr...",
             nil,
             nil,
-            "⏳ Rivais decidindo...",
+            "Rivais decidindo...",
             "centro"
         )
 
@@ -927,12 +878,12 @@ local function iniciarMao2Scriptada(minhaSessao)
             hooks.tocarSom("TrucoFlee")
             hooks.mostrarAvisoFuga("Bot Rival 1 e Bot Rival 2 correram!")
             hooks.atualizarPlacar(6, 0)
-            hooks.atualizarStatus("Rivais correram! +3 pontos", Color3.fromRGB(115, 240, 155))
+            hooks.atualizarStatus("Rivais correram! +3 pontos", C.GreenHover)
 
             atualizarFalaGuia(
                 6,
                 "ELES CORRERAM!",
-                "Eles fugiram com medo do seu SEIS! Quando o rival corre, sua dupla ganha os pontos anteriores (+3 pts → Placar 6 x 0)!",
+                "Eles fugiram com medo do seu SEIS! Quando o rival corre, sua dupla ganha os pontos anteriores (+3 pts -> Placar 6 x 0)!",
                 "FINALIZAR >",
                 function()
                     finalizarComCelebracao(minhaSessao)
@@ -946,9 +897,8 @@ local function iniciarMao2Scriptada(minhaSessao)
     task.defer(function()
         if not ativo or sessaoId ~= minhaSessao then return end
         local btnSeis = hooks.obterBotaoTrucoUI("AumentarBtn")
-        -- Spotlight de tela inteira recortando apenas o botão 6!
         definirHighlights({
-            { alvo = btnSeis, texto = "⚡ CLIQUE EM 6!" },
+            { alvo = btnSeis, texto = "CLIQUE EM 6!" },
         }, true)
         definirPosicaoCard("abaixoTruco", true)
     end)
@@ -959,7 +909,7 @@ local function iniciarMao2Scriptada(minhaSessao)
         "O Rival gritou TRUCO! Como você tem Manilha de Copas e um 3, dá pra retrucar! Clique em 6! para puxar SEIS!",
         nil,
         nil,
-        "⚡ Clique no botão 6! destacado acima",
+        "Clique no botão 6! destacado acima",
         "abaixoTruco"
     )
 end
@@ -973,12 +923,11 @@ local function iniciarEtapa5JogarZap(minhaSessao)
     hooks.definirFiltroCliqueCarta(function(card)
         return card and card.idUnico == "6_Paus"
     end)
-    hooks.atualizarStatus("SUA VEZ! Jogue o ZAP!", Color3.fromRGB(255, 235, 65))
+    hooks.atualizarStatus("SUA VEZ! Jogue o ZAP!", C.Gold)
 
     local btnZap = hooks.obterElementoCarta("6_Paus")
-    -- Spotlight de tela inteira recortando apenas o ZAP ♣️
     definirHighlights({
-        { alvo = btnZap, texto = "👇 CLIQUE NO ZAP ♣️" },
+        { alvo = btnZap, texto = "CLIQUE NO ZAP!" },
     }, true)
 
     atualizarFalaGuia(
@@ -987,7 +936,7 @@ local function iniciarEtapa5JogarZap(minhaSessao)
         "Eles aceitaram por 3 pontos! Na 2ª queda você pode jogar Aberta ou Coberta. Clique no seu ZAP (6 de Paus)!",
         nil,
         nil,
-        "👆 Clique no 6 de Paus (ZAP ♣️)",
+        "Clique no 6 de Paus (ZAP)",
         "topoCentro"
     )
 end
@@ -999,11 +948,10 @@ local function iniciarEtapa4GritarTruco(minhaSessao)
     hooks.definirEstadoMao(true, 2, false)
     hooks.definirFiltroCliqueCarta(function() return false end)
     hooks.definirBtnTruco(true, "TRUCO!")
-    hooks.atualizarStatus("SUA VEZ! Grite TRUCO!", Color3.fromRGB(255, 225, 60))
+    hooks.atualizarStatus("SUA VEZ! Grite TRUCO!", C.Gold)
 
-    -- Spotlight de tela inteira recortando apenas o botão TRUCO!
     definirHighlights({
-        { alvo = hooks.obterBtnTruco(), texto = "🔥 CLIQUE EM TRUCO!" },
+        { alvo = hooks.obterBtnTruco(), texto = "CLIQUE EM TRUCO!" },
     }, true)
 
     atualizarFalaGuia(
@@ -1012,7 +960,7 @@ local function iniciarEtapa4GritarTruco(minhaSessao)
         "Você levou a 1ª queda e ainda tem o ZAP na mão! Clique em TRUCO! para aumentar esta Mão de 1 para 3 pontos!",
         nil,
         nil,
-        "🔥 Clique no botão vermelho TRUCO!",
+        "Clique no botão vermelho TRUCO!",
         "centro"
     )
 end
@@ -1024,11 +972,11 @@ local function iniciarEtapa3PrimeiraJogada(minhaSessao)
 
     atualizarFalaGuia(
         3,
-        "1ª QUEDA — SUA VEZ",
+        "1ª QUEDA - SUA VEZ",
         "Bot Rival 1 começou jogando um 2 de Paus na mesa...",
         nil,
         nil,
-        "⏳ Aguarde a jogada...",
+        "Aguarde a jogada...",
         "topoCentro"
     )
 
@@ -1044,21 +992,20 @@ local function iniciarEtapa3PrimeiraJogada(minhaSessao)
         hooks.definirFiltroCliqueCarta(function(card)
             return card and card.idUnico == "3_Copas"
         end)
-        hooks.atualizarStatus("SUA VEZ!", Color3.fromRGB(255, 255, 0))
+        hooks.atualizarStatus("SUA VEZ!", C.Gold)
 
         local btnTres = hooks.obterElementoCarta("3_Copas")
-        -- Spotlight de tela inteira recortando apenas o 3 de Copas
         definirHighlights({
-            { alvo = btnTres, texto = "👇 CLIQUE NO 3 DE COPAS" },
+            { alvo = btnTres, texto = "CLIQUE NO 3 DE COPAS" },
         }, true)
 
         atualizarFalaGuia(
             3,
-            "1ª QUEDA — SUA VEZ",
+            "1ª QUEDA - SUA VEZ",
             "Na ordem normal (4..7, Q, J, K, A, 2, 3), o 3 vence do 2! Clique no seu 3 de Copas para vencer e economizar o ZAP.",
             nil,
             nil,
-            "👆 Clique no 3 de Copas destacado embaixo",
+            "Clique no 3 de Copas destacado embaixo",
             "topoCentro"
         )
     end)
@@ -1070,14 +1017,14 @@ local function iniciarEtapa2Manilhas(minhaSessao)
 
     local btnZap = hooks.obterElementoCarta("6_Paus")
     definirHighlights({
-        { alvo = hooks.obterPainelVira(), texto = "👀 VIRA = 5 → MANILHA = 6" },
-        { alvo = btnZap,                  texto = "✨ SEU ZAP ♣️!" },
+        { alvo = hooks.obterPainelVira(), texto = "VIRA = 5 -> MANILHA = 6" },
+        { alvo = btnZap,                  texto = "SEU ZAP!" },
     }, false)
 
     atualizarFalaGuia(
         2,
         "A VIRA E AS MANILHAS",
-        "A Vira é 5, então todo 6 vira MANILHA (a carta logo acima)! Seu 6 de Paus já brilha dourado — é o ZAP, a carta mais forte do jogo!",
+        "A Vira é 5, então todo 6 vira MANILHA (a carta logo acima)! Seu 6 de Paus já brilha dourado - é o ZAP, a carta mais forte do jogo!",
         "ENTENDI! >",
         function()
             iniciarEtapa3PrimeiraJogada(minhaSessao)
@@ -1095,7 +1042,7 @@ local function iniciarEtapa1Objetivo(minhaSessao)
     hooks.atualizarPlacar(0, 0)
     hooks.atualizarValorRodada(1)
     hooks.atualizarEstatisticas("Bot Parceiro", 0, 0, {})
-    hooks.atualizarStatus("Partida Tutorial", Color3.fromRGB(255, 255, 255))
+    hooks.atualizarStatus("Partida Tutorial", C.White)
 
     -- Mão 1: Vira = 5 de Ouros -> Manilha = 6
     hooks.definirVira("5", "Ouros")
@@ -1111,7 +1058,7 @@ local function iniciarEtapa1Objetivo(minhaSessao)
     hooks.definirFiltroCliqueCarta(function() return false end)
 
     definirHighlights({
-        { alvo = hooks.obterContainerInfo(), texto = "👀 DUPLA, QUEDAS E PLACAR" },
+        { alvo = hooks.obterContainerInfo(), texto = "DUPLA, QUEDAS E PLACAR" },
     }, false)
 
     atualizarFalaGuia(
@@ -1143,7 +1090,7 @@ local function aoJogadorJogarCarta(cardId, escondida)
 
         hooks.adicionarCartaMesa(jogadorLocal.Name, "3", "Copas", false)
         hooks.tocarSom("CardPlay")
-        hooks.atualizarStatus("Vez dos Bots...", Color3.fromRGB(255, 255, 255))
+        hooks.atualizarStatus("Vez dos Bots...", C.White)
 
         atualizarFalaGuia(
             3,
@@ -1151,7 +1098,7 @@ local function aoJogadorJogarCarta(cardId, escondida)
             "Boa! Seu 3 de Copas assumiu a liderança. Vamos ver o que o resto da mesa joga...",
             nil,
             nil,
-            "⏳ Aguardando bots...",
+            "Aguardando bots...",
             "topoCentro"
         )
 
@@ -1168,7 +1115,7 @@ local function aoJogadorJogarCarta(cardId, escondida)
             hooks.tocarSom("RoundWin")
             hooks.atualizarEstatisticas("Bot Parceiro", 1, 0, { "NOS" })
             hooks.limparMesa()
-            hooks.atualizarStatus("Sua dupla venceu a 1ª queda!", Color3.fromRGB(115, 240, 155))
+            hooks.atualizarStatus("Sua dupla venceu a 1ª queda!", C.GreenHover)
 
             if not esperar(0.8, minhaSessao) then return end
             iniciarEtapa4GritarTruco(minhaSessao)
@@ -1182,15 +1129,15 @@ local function aoJogadorJogarCarta(cardId, escondida)
 
         hooks.adicionarCartaMesa(jogadorLocal.Name, "6", "Paus", escondida == true)
         hooks.tocarSom("ZapImpact")
-        hooks.atualizarStatus("ZAP NA MESA!!", Color3.fromRGB(255, 225, 70))
+        hooks.atualizarStatus("ZAP NA MESA!!", C.Gold)
 
         atualizarFalaGuia(
             5,
             "ZAP NA MESA!!",
-            "BOAA!! O 6 de Paus (ZAP) bate qualquer carta — até as outras Manilhas (Paus > Copas > Espadas > Ouros)!",
+            "BOAA!! O 6 de Paus (ZAP) bate qualquer carta - até as outras Manilhas (Paus > Copas > Espadas > Ouros)!",
             nil,
             nil,
-            "⏳ Fechando a Mão...",
+            "Fechando a Mão...",
             "topoCentro"
         )
 
@@ -1229,7 +1176,7 @@ local function aoJogadorPedirTruco()
 
     hooks.definirBtnTruco(false)
     hooks.tocarSom("Truco")
-    hooks.atualizarStatus("TRUCO! Vale 3", Color3.fromRGB(255, 215, 65))
+    hooks.atualizarStatus("TRUCO! Vale 3", C.Gold)
 
     atualizarFalaGuia(
         4,
@@ -1237,7 +1184,7 @@ local function aoJogadorPedirTruco()
         "TRUUUCO!! Você desafiou os bots por 3 pontos. Eles podem Aceitar (Descer), Fugir ou Aumentar pra 6...",
         nil,
         nil,
-        "⏳ Rivais respondendo...",
+        "Rivais respondendo...",
         "centro"
     )
 
@@ -1245,7 +1192,7 @@ local function aoJogadorPedirTruco()
         if not esperar(1.4, minhaSessao) then return end
         hooks.tocarSom("TrucoAccept")
         hooks.atualizarValorRodada(3)
-        hooks.atualizarStatus("TRUCO ACEITO! Vale 3", Color3.fromRGB(115, 240, 155))
+        hooks.atualizarStatus("TRUCO ACEITO! Vale 3", C.GreenHover)
 
         if not esperar(0.85, minhaSessao) then return end
         iniciarEtapa5JogarZap(minhaSessao)
@@ -1277,9 +1224,8 @@ local function aoOpcoesJogadaAbertas(painelOpcoes)
     end
 
     if btnAberta then
-        -- Spotlight de tela inteira recortando apenas o botão JOGAR ABERTA
         definirHighlights({
-            { alvo = btnAberta, texto = "👇 JOGAR ABERTA" },
+            { alvo = btnAberta, texto = "JOGAR ABERTA" },
         }, true)
         atualizarFalaGuia(
             5,
@@ -1287,7 +1233,7 @@ local function aoOpcoesJogadaAbertas(painelOpcoes)
             "Perfeito! Agora clique em JOGAR ABERTA para descer seu ZAP virado pra cima e fechar a Mão!",
             nil,
             nil,
-            "👇 Clique em JOGAR ABERTA",
+            "Clique em JOGAR ABERTA",
             "topoCentro"
         )
     end
@@ -1321,6 +1267,8 @@ function TutorialMatch.Iniciar()
     definirVisibilidadeBaloesMesas(false)
     camadaTutorial.Visible = true
     cardGuia.Visible = true
+    if retratoGuia then retratoGuia:DefinirAtivo(true) end
+    if retratoConclusao then retratoConclusao:DefinirAtivo(false) end
     btnPularTopo.Visible = true
     modalConclusao.Visible = false
     limparHighlights()
@@ -1337,7 +1285,7 @@ function TutorialMatch.Iniciar()
     if connRenderHighlight then
         connRenderHighlight:Disconnect()
     end
-    connRenderHighlight = RunService.RenderStepped:Connect(atualizarPosicoesHighlights)
+    connRenderHighlight = RunService.PreRender:Connect(atualizarPosicoesHighlights)
 
     task.defer(function()
         if ativo and sessaoId == minhaSessao then
@@ -1359,6 +1307,8 @@ function TutorialMatch.Encerrar()
     end
 
     limparHighlights()
+    if retratoGuia then retratoGuia:DefinirAtivo(false) end
+    if retratoConclusao then retratoConclusao:DefinirAtivo(false) end
     if camadaTutorial then camadaTutorial.Visible = false end
     if modalConclusao then modalConclusao.Visible = false end
     if cardGuia then cardGuia.Visible = false end

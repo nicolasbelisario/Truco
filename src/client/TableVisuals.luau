@@ -1,10 +1,12 @@
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CardSettings = require(Shared:WaitForChild("CardSettings"))
+local CameraManager = require(script.Parent:WaitForChild("UI"):WaitForChild("CameraManager"))
 
 local VisuaisMesa = {}
 
@@ -40,15 +42,123 @@ local pastaMaos = nil
 
 local monteDeckPart = nil
 local viraCardPart = nil
+local viraHighlight = nil
 local viraAtualInfo = nil -- { valor, naipe, skin }
 local jogadorTurnoAtual = nil
 local ocultarMaoLocal = true
+local ID_ANIMACAO_SINAL_MAO = "rbxassetid://507770239"
 
 local contagemCartasAssento = {} -- [1..4] = number
 local skinsAssento = {}          -- [1..4] = string
 local maosAvatares3D = {}        -- [1..4] = { model, handPart, connections }
 local placasAssentos = {}        -- [1..4] = { coaster, anchorPart, frame, dot, nameLbl, stroke, nomeExibicao }
+local cartasQueda3D = {}         -- { peca, equipe, forca, highlight, winBadge }
 local conexoesMesa = {}
+
+local COR_EMPATE_OURO = Color3.fromRGB(255, 148, 42)
+
+local function calcularForcaCarta3D(valor, naipe, escondida)
+    if escondida == true or not valor then
+        return 0
+    end
+    local valorManilha = viraAtualInfo and CardSettings.ObterValorManilha(viraAtualInfo.valor) or nil
+    if valorManilha and valor == valorManilha then
+        local infoM = CardSettings.ManilhaInfoPorNaipe[naipe]
+        return 100 + ((infoM and infoM.Ordem) or 1)
+    end
+    local col = CardSettings.Column[valor]
+    if col ~= nil then
+        return col + 1
+    end
+    return 0
+end
+
+local function atualizarDestaqueCartaVencendo3D()
+    local maiorForca = 0
+    local equipeMaior = nil
+    local empatado = false
+    local vencedoras = {}
+
+    for _, item in ipairs(cartasQueda3D) do
+        if item.peca and item.peca.Parent then
+            local f = item.forca or 0
+            if f > maiorForca then
+                maiorForca = f
+                equipeMaior = item.equipe
+                empatado = false
+                table.clear(vencedoras)
+                table.insert(vencedoras, item)
+            elseif f == maiorForca and f > 0 then
+                local mesmoTime = (item.equipe ~= nil and equipeMaior ~= nil and item.equipe == equipeMaior)
+                if not mesmoTime then
+                    empatado = true
+                    equipeMaior = nil
+                    table.insert(vencedoras, item)
+                end
+            end
+        end
+    end
+
+    for _, item in ipairs(cartasQueda3D) do
+        local valida = item.peca and item.peca.Parent
+        local ehVencedora = valida and (maiorForca > 0) and (table.find(vencedoras, item) ~= nil)
+
+        if ehVencedora then
+            local cor = empatado and COR_EMPATE_OURO or COR_TURNO_ATIVO
+            if not item.highlight or not item.highlight.Parent then
+                local h = Instance.new("Highlight")
+                h.Name = "WinningCardHighlight"
+                h.Adornee = item.peca
+                h.FillTransparency = 0.80
+                h.OutlineTransparency = 0.05
+                h.Parent = item.peca
+                item.highlight = h
+            end
+            item.highlight.FillColor = cor
+            item.highlight.OutlineColor = cor
+
+            if not item.winBadge or not item.winBadge.Parent then
+                local bb = Instance.new("BillboardGui")
+                bb.Name = "WinningCardBadge"
+                bb.Size = UDim2.new(1.55, 0, 0.34, 0)
+                bb.StudsOffset = Vector3.new(0, 0.42, 0)
+                bb.AlwaysOnTop = false
+                bb.MaxDistance = 40
+                bb.Parent = item.peca
+
+                local lbl = Instance.new("TextLabel")
+                lbl.Name = "BadgeLbl"
+                lbl.Size = UDim2.new(1, 0, 1, 0)
+                lbl.BorderSizePixel = 0
+                lbl.Font = Enum.Font.FredokaOne
+                lbl.TextScaled = true
+                lbl.Parent = bb
+                local stroke = Instance.new("UIStroke", lbl)
+                stroke.Thickness = 1.8
+                stroke.Color = Color3.fromRGB(42, 36, 30)
+                stroke.LineJoinMode = Enum.LineJoinMode.Miter
+                stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+                item.winBadge = bb
+            end
+            local badgeLbl = item.winBadge:FindFirstChild("BadgeLbl")
+            if badgeLbl and badgeLbl:IsA("TextLabel") then
+                badgeLbl.BackgroundColor3 = cor
+                badgeLbl.BackgroundTransparency = 0.06
+                badgeLbl.Text = empatado and "EMPATE" or "VENCENDO"
+                badgeLbl.TextColor3 = empatado and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(40, 34, 28)
+            end
+        else
+            if item.highlight and item.highlight.Parent then
+                item.highlight:Destroy()
+            end
+            item.highlight = nil
+            if item.winBadge and item.winBadge.Parent then
+                item.winBadge:Destroy()
+            end
+            item.winBadge = nil
+        end
+    end
+end
 
 local FALLBACK_DIRS = {
     [1] = Vector3.new(1, 0, 0),
@@ -129,9 +239,13 @@ local function obterDirecaoLocalParaCentro()
 end
 
 -- Calcula a altura exata da superfície de Mesa.Topo no ponto (x, z),
--- considerando o SpecialMesh(Sphere) presente nas mesas.
+-- suportando tanto cilindro plano (rotacionado 90° em Z) quanto SpecialMesh(Sphere).
 local function obterAlturaSuperficie(posMundoXZ)
     if not tampoMesa then return 0 end
+
+    if tampoMesa:IsA("Part") and tampoMesa.Shape == Enum.PartType.Cylinder and math.abs(tampoMesa.CFrame.RightVector.Y) > 0.9 then
+        return tampoMesa.Position.Y + (tampoMesa.Size.X * 0.5)
+    end
 
     local rel = tampoMesa.CFrame:PointToObjectSpace(posMundoXZ)
     local mesh = tampoMesa:FindFirstChildWhichIsA("SpecialMesh")
@@ -233,7 +347,8 @@ end
 
 local function cframeCartaPlanaNoPonto(posXZ, alturaPeca, dirOlharFrente)
     local ySup = obterAlturaSuperficie(posXZ)
-    local pos = Vector3.new(posXZ.X, ySup + (alturaPeca / 2) + 0.008, posXZ.Z)
+    -- Folga limpa acima do coaster (topo em ySup + 0.014) para eliminar Z-fighting/interpenetração (P1-9)
+    local pos = Vector3.new(posXZ.X, ySup + 0.024 + (alturaPeca / 2), posXZ.Z)
     local forward = Vector3.new(dirOlharFrente.X, 0, dirOlharFrente.Z)
     if forward.Magnitude < 0.01 then
         forward = Vector3.new(0, 0, -1)
@@ -302,72 +417,96 @@ function VisuaisMesa.DefinirMonteEVira(valor, naipe, nomeSkin)
 
     criarOuAtualizarMonte(skin)
 
-    if viraCardPart then
-        viraCardPart:Destroy()
-        viraCardPart = nil
-    end
-
     local dirFrente = obterDirecaoLocalParaCentro()
     local dirDireita = dirFrente:Cross(Vector3.yAxis).Unit
     local posViraXZ = tampoMesa.Position + (dirDireita * 0.56)
     local cfFinal = cframeCartaPlanaNoPonto(posViraXZ, TAMANHO_CARTA_MESA.Y, dirFrente) * CFrame.Angles(0, math.rad(-8), 0)
+    local valorManilha = CardSettings.ObterValorManilha(valor)
+    local textoManilha = valorManilha and ("VIRA | MANILHA: " .. tostring(valorManilha)) or "VIRA"
 
-    local cartaVira = Instance.new("Part")
-    cartaVira.Name = "ViraCard3D"
-    cartaVira.Size = TAMANHO_CARTA_MESA
-    cartaVira.Material = Enum.Material.SmoothPlastic
-    cartaVira.Color = Color3.fromRGB(245, 245, 245)
-    cartaVira.Anchored = true
-    cartaVira.CanCollide = false
-    cartaVira.CanTouch = false
-    cartaVira.CanQuery = false
+    local cartaVira = viraCardPart
+    if not cartaVira or not cartaVira.Parent then
+        cartaVira = Instance.new("Part")
+        cartaVira.Name = "ViraCard3D"
+        cartaVira.Size = TAMANHO_CARTA_MESA
+        cartaVira.Material = Enum.Material.SmoothPlastic
+        cartaVira.Color = Color3.fromRGB(245, 245, 245)
+        cartaVira.Anchored = true
+        cartaVira.CanCollide = false
+        cartaVira.CanTouch = false
+        cartaVira.CanQuery = false
 
+        local destaque = Instance.new("Highlight")
+        destaque.Name = "ViraHighlight"
+        destaque.Adornee = cartaVira
+        destaque.FillColor = Color3.fromRGB(255, 215, 70)
+        destaque.FillTransparency = 0.92
+        destaque.OutlineColor = Color3.fromRGB(255, 210, 60)
+        destaque.OutlineTransparency = 0.25
+        destaque.Parent = cartaVira
+        viraHighlight = destaque
+
+        local tagVira = Instance.new("BillboardGui")
+        tagVira.Name = "ViraLabel"
+        tagVira.Size = UDim2.new(1.9, 0, 0.4, 0)
+        tagVira.StudsOffset = Vector3.new(0, 0.56, 0)
+        tagVira.AlwaysOnTop = false
+        tagVira.MaxDistance = 40
+        tagVira.Parent = cartaVira
+
+        local badge = Instance.new("TextLabel")
+        badge.Name = "BadgeLabel"
+        badge.Size = UDim2.new(1, 0, 1, 0)
+        badge.BackgroundColor3 = Color3.fromRGB(255, 246, 206)
+        badge.BackgroundTransparency = 0.14
+        badge.BorderSizePixel = 0
+        badge.Text = textoManilha
+        badge.TextColor3 = Color3.fromRGB(40, 34, 28)
+        badge.Font = Enum.Font.FredokaOne
+        badge.TextScaled = true
+        badge.Parent = tagVira
+        local padBadge = Instance.new("UIPadding", badge)
+        padBadge.PaddingTop = UDim.new(0.12, 0)
+        padBadge.PaddingBottom = UDim.new(0.12, 0)
+        padBadge.PaddingLeft = UDim.new(0.1, 0)
+        padBadge.PaddingRight = UDim.new(0.1, 0)
+        local stroke = Instance.new("UIStroke", badge)
+        stroke.Thickness = 2
+        stroke.Color = Color3.fromRGB(42, 36, 30)
+        stroke.LineJoinMode = Enum.LineJoinMode.Miter
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+        cartaVira.Parent = pastaCentro
+        viraCardPart = cartaVira
+    end
+
+    cartaVira.Transparency = 0
     aplicarFaceCarta(cartaVira, Enum.NormalId.Top, valor, naipe, false, skin)
     aplicarFaceCarta(cartaVira, Enum.NormalId.Bottom, valor, naipe, true, skin)
-
-    local destaque = Instance.new("Highlight")
-    destaque.Name = "ViraHighlight"
-    destaque.Adornee = cartaVira
-    destaque.FillColor = Color3.fromRGB(255, 215, 70)
-    destaque.FillTransparency = 0.92
-    destaque.OutlineColor = Color3.fromRGB(255, 210, 60)
-    destaque.OutlineTransparency = 0.25
-    destaque.Parent = cartaVira
-
-    local valorManilha = CardSettings.ObterValorManilha(valor)
-
-    local tagVira = Instance.new("BillboardGui")
-    tagVira.Name = "ViraLabel"
-    tagVira.Size = UDim2.new(1.75, 0, 0.36, 0)
-    tagVira.StudsOffset = Vector3.new(0, 0.56, 0)
-    tagVira.AlwaysOnTop = false
-    tagVira.MaxDistance = 40
-    tagVira.Parent = cartaVira
-
-    local badge = Instance.new("TextLabel")
-    badge.Size = UDim2.new(1, 0, 1, 0)
-    badge.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
-    badge.BackgroundTransparency = 0.12
-    badge.Text = valorManilha and ("VIRA • Manilha: " .. tostring(valorManilha)) or "VIRA"
-    badge.TextColor3 = Color3.fromRGB(255, 220, 75)
-    badge.Font = Enum.Font.GothamBlack
-    badge.TextScaled = true
-    badge.Parent = tagVira
-    Instance.new("UICorner", badge).CornerRadius = UDim.new(0.45, 0)
-    local padBadge = Instance.new("UIPadding", badge)
-    padBadge.PaddingTop = UDim.new(0.12, 0)
-    padBadge.PaddingBottom = UDim.new(0.12, 0)
-    padBadge.PaddingLeft = UDim.new(0.12, 0)
-    padBadge.PaddingRight = UDim.new(0.12, 0)
-    local stroke = Instance.new("UIStroke", badge)
-    stroke.Thickness = 1.4
-    stroke.Color = Color3.fromRGB(255, 210, 60)
-    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    local guiTop = cartaVira:FindFirstChild("CardFace_Top")
+    if guiTop and guiTop:IsA("SurfaceGui") then
+        guiTop.Enabled = true
+        local imgTop = guiTop:FindFirstChild("CardImage")
+        if imgTop and imgTop:IsA("ImageLabel") then imgTop.ImageTransparency = 0 end
+    end
+    local guiBot = cartaVira:FindFirstChild("CardFace_Bottom")
+    if guiBot and guiBot:IsA("SurfaceGui") then
+        guiBot.Enabled = true
+        local imgBot = guiBot:FindFirstChild("CardImage")
+        if imgBot and imgBot:IsA("ImageLabel") then imgBot.ImageTransparency = 0 end
+    end
+    local tagV = cartaVira:FindFirstChild("ViraLabel")
+    if tagV and tagV:IsA("BillboardGui") then
+        tagV.Enabled = true
+        local badge = tagV:FindFirstChild("BadgeLabel")
+        if badge and badge:IsA("TextLabel") then badge.Text = textoManilha end
+    end
+    if viraHighlight then
+        viraHighlight.Enabled = true
+    end
 
     local posOrigem = monteDeckPart and monteDeckPart.CFrame or cfFinal
     cartaVira.CFrame = posOrigem * CFrame.new(0, 0.22, 0) * CFrame.Angles(math.rad(140), 0, 0)
-    cartaVira.Parent = pastaCentro
-    viraCardPart = cartaVira
 
     TweenService:Create(cartaVira, TWEEN_VIRA, { CFrame = cfFinal }):Play()
 end
@@ -436,11 +575,13 @@ local function atualizarVisualPlacas()
                 info.billboard.Enabled = mostrarPlaca
                 if mostrarPlaca then
                     info.nameLbl.Text = ehLocal and (nomeExib .. " (Você)") or nomeExib
-                    info.nameLbl.TextColor3 = ehTurno and COR_TURNO_ATIVO or Color3.new(1, 1, 1)
-                    info.dot.BackgroundColor3 = corEquipe
-                    info.stroke.Color = ehTurno and COR_TURNO_ATIVO or corEquipe
-                    info.stroke.Thickness = ehTurno and 2.5 or 1.4
-                    info.stroke.Transparency = ehTurno and 0 or 0.35
+                    info.nameLbl.TextColor3 = Color3.fromRGB(40, 34, 28)
+                    info.frame.BackgroundColor3 = ehTurno and Color3.fromRGB(255, 240, 178) or Color3.fromRGB(252, 248, 238)
+                    info.frame.BackgroundTransparency = ehTurno and 0.08 or 0.18
+                    info.dot.BackgroundColor3 = ehTurno and COR_TURNO_ATIVO or corEquipe
+                    info.stroke.Color = Color3.fromRGB(42, 36, 30)
+                    info.stroke.Thickness = ehTurno and 2.8 or 2.0
+                    info.stroke.Transparency = 0
                 end
             end
         end
@@ -462,7 +603,7 @@ local function criarPlacasAssentos()
         local coaster = Instance.new("Part")
         coaster.Name = "Zone_Cadeira" .. num
         coaster.Shape = Enum.PartType.Cylinder
-        coaster.Size = Vector3.new(0.015, 1.32, 1.32)
+        coaster.Size = Vector3.new(0.012, 1.32, 1.32)
         coaster.Material = Enum.Material.SmoothPlastic
         coaster.Color = COR_COASTER_BASE
         coaster.Transparency = 0.82
@@ -489,7 +630,7 @@ local function criarPlacasAssentos()
 
         local bb = Instance.new("BillboardGui")
         bb.Name = "NomeMesa3D"
-        bb.Size = UDim2.new(1.9, 0, 0.42, 0)
+        bb.Size = UDim2.new(2.0, 0, 0.44, 0)
         bb.AlwaysOnTop = false
         bb.MaxDistance = 45
         bb.Enabled = false
@@ -497,34 +638,32 @@ local function criarPlacasAssentos()
 
         local frame = Instance.new("Frame")
         frame.Size = UDim2.new(1, 0, 1, 0)
-        frame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+        frame.BackgroundColor3 = Color3.fromRGB(252, 248, 238)
         frame.BackgroundTransparency = 0.18
+        frame.BorderSizePixel = 0
         frame.Parent = bb
-        Instance.new("UICorner", frame).CornerRadius = UDim.new(0.45, 0)
 
         local stroke = Instance.new("UIStroke", frame)
-        stroke.Thickness = 1.4
-        stroke.Color = COR_EQUIPE_A
+        stroke.Thickness = 2
+        stroke.Color = Color3.fromRGB(42, 36, 30)
+        stroke.LineJoinMode = Enum.LineJoinMode.Miter
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
         local dot = Instance.new("Frame")
-        dot.Size = UDim2.new(0.14, 0, 0.45, 0)
-        dot.Position = UDim2.new(0.06, 0, 0.5, 0)
-        dot.AnchorPoint = Vector2.new(0, 0.5)
+        dot.Size = UDim2.new(0.1, 0, 1, 0)
+        dot.Position = UDim2.new(0, 0, 0, 0)
         dot.BackgroundColor3 = COR_EQUIPE_A
         dot.BorderSizePixel = 0
         dot.Parent = frame
-        Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-        local aspectDot = Instance.new("UIAspectRatioConstraint", dot)
-        aspectDot.AspectRatio = 1
 
         local nameLbl = Instance.new("TextLabel")
-        nameLbl.Size = UDim2.new(0.76, 0, 0.85, 0)
-        nameLbl.Position = UDim2.new(0.21, 0, 0.5, 0)
+        nameLbl.Size = UDim2.new(0.84, 0, 0.85, 0)
+        nameLbl.Position = UDim2.new(0.14, 0, 0.5, 0)
         nameLbl.AnchorPoint = Vector2.new(0, 0.5)
         nameLbl.BackgroundTransparency = 1
-        nameLbl.Font = Enum.Font.GothamBold
+        nameLbl.Font = Enum.Font.FredokaOne
         nameLbl.TextScaled = true
-        nameLbl.TextColor3 = Color3.new(1, 1, 1)
+        nameLbl.TextColor3 = Color3.fromRGB(40, 34, 28)
         nameLbl.TextXAlignment = Enum.TextXAlignment.Left
         nameLbl.Parent = frame
 
@@ -545,6 +684,37 @@ end
 function VisuaisMesa.AtualizarTurno(nomeJogador)
     jogadorTurnoAtual = nomeJogador
     atualizarVisualPlacas()
+end
+
+function VisuaisMesa.ObterEquipeJogador(alvo)
+    if not pastaCadeiras then return nil end
+    for _, caixaAssento in ipairs(pastaCadeiras:GetChildren()) do
+        local numAssento = tonumber(caixaAssento.Name:match("%d+"))
+        local assentoRoblox = caixaAssento:FindFirstChildWhichIsA("Seat")
+        local encontrou = false
+
+        if typeof(alvo) == "Instance" and alvo:IsA("Player") then
+            if assentoRoblox and assentoRoblox.Occupant and assentoRoblox.Occupant.Parent == alvo.Character then
+                encontrou = true
+            end
+        elseif type(alvo) == "string" then
+            local botModel = caixaAssento:FindFirstChild(alvo)
+            if botModel and botModel:IsA("Model") then
+                encontrou = true
+            elseif assentoRoblox and assentoRoblox.Occupant then
+                local char = assentoRoblox.Occupant.Parent
+                local plr = Players:GetPlayerFromCharacter(char)
+                if plr and (plr.Name == alvo or plr.DisplayName == alvo) then
+                    encontrou = true
+                end
+            end
+        end
+
+        if encontrou and numAssento then
+            return (numAssento % 2 == 1) and "A" or "B"
+        end
+    end
+    return nil
 end
 
 -- ==========================================
@@ -610,7 +780,7 @@ local function renderizarMaoAvatar(numAssento)
 
     local xs, angles = calcularOffsetsMao3D(qtd)
     local alturaAcimaTampo = 0.22
-    local topoY = tampoMesa and (tampoMesa.Position.Y + tampoMesa.Size.Y / 2) or (anchorPart.Position.Y + 0.9)
+    local topoY = tampoMesa and obterAlturaSuperficie(tampoMesa.Position) or (anchorPart.Position.Y + 0.9)
     local dyRel = math.clamp((topoY + alturaAcimaTampo) - anchorPart.Position.Y, 0.45, 1.55)
 
     local baseGrip
@@ -650,12 +820,10 @@ local function renderizarMaoAvatar(numAssento)
         carta.CFrame = anchorPart.CFrame * c0
         carta.Parent = modeloMao
 
-        local weld = Instance.new("Weld")
+        local weld = Instance.new("WeldConstraint")
         weld.Name = "HandCardWeld_" .. i
         weld.Part0 = anchorPart
         weld.Part1 = carta
-        weld.C0 = c0
-        weld.C1 = CFrame.new()
         weld.Parent = carta
 
         if not primeiraCarta then
@@ -820,21 +988,24 @@ function VisuaisMesa.GerarCarta(jogadorOuNome, valor, naipe, estaEscondida, nome
 
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, 0, 1, 0)
-        lbl.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-        lbl.BackgroundTransparency = 0.2
-        lbl.Text = "Coberta"
-        lbl.TextColor3 = Color3.fromRGB(205, 210, 225)
-        lbl.Font = Enum.Font.GothamBold
+        lbl.BackgroundColor3 = Color3.fromRGB(252, 248, 238)
+        lbl.BackgroundTransparency = 0.14
+        lbl.BorderSizePixel = 0
+        lbl.Text = "COBERTA"
+        lbl.TextColor3 = Color3.fromRGB(40, 34, 28)
+        lbl.Font = Enum.Font.FredokaOne
         lbl.TextScaled = true
         lbl.Parent = tag
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0.45, 0)
         local stroke = Instance.new("UIStroke", lbl)
-        stroke.Thickness = 1
-        stroke.Color = Color3.fromRGB(80, 85, 100)
+        stroke.Thickness = 1.8
+        stroke.Color = Color3.fromRGB(42, 36, 30)
+        stroke.LineJoinMode = Enum.LineJoinMode.Miter
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     end
 
-    pecaCarta.CFrame = CFrame.new(posInicial)
+    local cframeInicio = CFrame.new(posInicial)
         * CFrame.Angles(math.rad(math.random(-140, 140)), math.rad(math.random(-180, 180)), 0)
+    pecaCarta.CFrame = cframeInicio
     pecaCarta.Parent = pastaJogadas
 
     -- Destino sobre Mesa.Topo em frente ao assento do jogador
@@ -849,13 +1020,111 @@ function VisuaisMesa.GerarCarta(jogadorOuNome, valor, naipe, estaEscondida, nome
     local qtdAtual = #pastaJogadas:GetChildren()
     local cframeBase = cframeCartaPlanaNoPonto(posDestinoXZ, TAMANHO_CARTA_MESA.Y, -dirAssento)
     local rotBaguncada = CFrame.Angles(0, math.rad(math.random(-10, 10)), 0)
-    local cframeFinal = cframeBase * CFrame.new(0, qtdAtual * 0.004, 0) * rotBaguncada
+    local cframeFinal = cframeBase * CFrame.new(0, math.max(0, qtdAtual - 1) * 0.024, 0) * rotBaguncada
 
-    TweenService:Create(pecaCarta, TWEEN_JOGADA, { CFrame = cframeFinal }):Play()
+    table.insert(cartasQueda3D, {
+        peca = pecaCarta,
+        equipe = (numCadeira % 2 == 1) and "A" or "B",
+        forca = calcularForcaCarta3D(valor, naipe, estaEscondida),
+        highlight = nil,
+        winBadge = nil,
+    })
+    atualizarDestaqueCartaVencendo3D()
+
+    local valorManilhaAtual = viraAtualInfo and CardSettings.ObterValorManilha(viraAtualInfo.valor) or nil
+    local ehManilhaAberta = (not estaEscondida) and valorManilhaAtual ~= nil and (valor == valorManilhaAtual)
+    local ehZap = ehManilhaAberta and (naipe == "Paus")
+
+    local inicioT = os.clock()
+    local duracaoArco = 0.36
+    local alturaArco = ehManilhaAberta and 1.15 or 0.85
+    local connArco
+    connArco = RunService.PreRender:Connect(function()
+        if not pecaCarta.Parent then
+            connArco:Disconnect()
+            return
+        end
+        local t = math.clamp((os.clock() - inicioT) / duracaoArco, 0, 1)
+        local ease = 1 - (1 - t) ^ 3
+        local cfBase = cframeInicio:Lerp(cframeFinal, ease)
+        local arcoY = math.sin(t * math.pi) * alturaArco
+        pecaCarta.CFrame = CFrame.new(cfBase.Position + Vector3.new(0, arcoY, 0)) * (cfBase - cfBase.Position)
+
+        if t >= 1 then
+            connArco:Disconnect()
+            pecaCarta.CFrame = cframeFinal
+
+            if ehManilhaAberta then
+                local att = Instance.new("Attachment")
+                att.WorldPosition = cframeFinal.Position + Vector3.new(0, 0.06, 0)
+                att.Parent = workspace.Terrain
+
+                local emitter = Instance.new("ParticleEmitter")
+                emitter.Color = ColorSequence.new(ehZap and Color3.fromRGB(255, 210, 54) or Color3.fromRGB(255, 244, 180))
+                emitter.Size = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.28),
+                    NumberSequenceKeypoint.new(0.5, 0.42),
+                    NumberSequenceKeypoint.new(1, 0),
+                })
+                emitter.Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 0.05),
+                    NumberSequenceKeypoint.new(1, 1),
+                })
+                emitter.Lifetime = NumberRange.new(0.35, 0.65)
+                emitter.Speed = NumberRange.new(2.5, 6.5)
+                emitter.SpreadAngle = Vector2.new(80, 80)
+                emitter.LightInfluence = 0
+                emitter.Brightness = 3
+                emitter.Rate = 0
+                emitter.Parent = att
+
+                emitter:Emit(ehZap and 22 or 14)
+                Debris:AddItem(att, 1.2)
+                CameraManager.Tremer(ehZap and 0.42 or 0.22, 0.26)
+            end
+        end
+    end)
+end
+
+-- Gesto sutil no Animator R15 ao disparar sinal/emote na mesa
+function VisuaisMesa.AnimarSinal(remetente, tipoSinal)
+    if not remetente or not remetente.Character then return end
+    local humanoid = remetente.Character:FindFirstChildOfClass("Humanoid")
+    local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+    if not animator then return end
+
+    pcall(function()
+        local track = animator:GetTrackByAnimationId(ID_ANIMACAO_SINAL_MAO)
+        if not track then
+            local anim = Instance.new("Animation")
+            anim.AnimationId = ID_ANIMACAO_SINAL_MAO
+            track = animator:LoadAnimation(anim)
+            anim:Destroy()
+        end
+        if track then
+            track.Priority = Enum.AnimationPriority.Action
+            track:Play(0.12, 1, (tipoSinal == "Sinal_Olhar") and 1.35 or 1.0)
+            task.delay(1.1, function()
+                if track.IsPlaying then
+                    track:Stop(0.2)
+                end
+            end)
+        end
+    end)
 end
 
 -- Limpa apenas as cartas jogadas na queda atual (mantém Monte, Vira, Placas e Mãos 3D)
 function VisuaisMesa.LimparMesa()
+    for _, item in ipairs(cartasQueda3D) do
+        if item.highlight and item.highlight.Parent then
+            item.highlight:Destroy()
+        end
+        if item.winBadge and item.winBadge.Parent then
+            item.winBadge:Destroy()
+        end
+    end
+    table.clear(cartasQueda3D)
+
     if not pastaJogadas then return end
     for _, carta in ipairs(pastaJogadas:GetChildren()) do
         if carta:IsA("BasePart") then
@@ -864,20 +1133,37 @@ function VisuaisMesa.LimparMesa()
                 Transparency = 1,
                 Position = carta.Position + Vector3.new(0, 1, 0),
             }):Play()
+            for _, desc in ipairs(carta:GetDescendants()) do
+                if desc:IsA("ImageLabel") then
+                    TweenService:Create(desc, TweenInfo.new(0.35), { ImageTransparency = 1 }):Play()
+                elseif desc:IsA("BillboardGui") then
+                    desc.Enabled = false
+                elseif desc:IsA("Highlight") then
+                    desc:Destroy()
+                end
+            end
             Debris:AddItem(carta, 0.45)
         end
     end
 end
 
--- Limpa os elementos da mão/partida mantendo o Monte e as Placas de assento se ainda estiver sentado
+-- Limpa os elementos da mão/partida mantendo o Monte, Vira reutilizável e Placas de assento
 function VisuaisMesa.LimparPartida()
     VisuaisMesa.LimparMesa()
     limparTodasMaosAvatares()
     jogadorTurnoAtual = nil
     viraAtualInfo = nil
-    if viraCardPart then
-        viraCardPart:Destroy()
-        viraCardPart = nil
+    if viraCardPart and viraCardPart.Parent then
+        viraCardPart.Transparency = 1
+        local guiTop = viraCardPart:FindFirstChild("CardFace_Top")
+        if guiTop and guiTop:IsA("SurfaceGui") then guiTop.Enabled = false end
+        local guiBot = viraCardPart:FindFirstChild("CardFace_Bottom")
+        if guiBot and guiBot:IsA("SurfaceGui") then guiBot.Enabled = false end
+        local tagV = viraCardPart:FindFirstChild("ViraLabel")
+        if tagV and tagV:IsA("BillboardGui") then tagV.Enabled = false end
+    end
+    if viraHighlight then
+        viraHighlight.Enabled = false
     end
     atualizarVisualPlacas()
 end
@@ -895,6 +1181,8 @@ function VisuaisMesa.LimparTudo()
     if pastaVisual3D and pastaVisual3D.Parent then
         pastaVisual3D:Destroy()
     end
+    viraCardPart = nil
+    viraHighlight = nil
     pastaVisual3D = nil
     pastaJogadas = nil
     pastaCentro = nil

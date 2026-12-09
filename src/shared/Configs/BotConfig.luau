@@ -1,3 +1,4 @@
+--!strict
 --[[
     BotConfig.luau
     Variáveis de balanceamento e parâmetros comportamentais dos Bots IA.
@@ -48,5 +49,17 @@ local BotConfig = {
         }
     }
 }
+
+local function congelarTabela(t: any)
+    for _, v in pairs(t) do
+        if type(v) == "table" and not table.isfrozen(v) then
+            congelarTabela(v)
+        end
+    end
+    if not table.isfrozen(t) then
+        table.freeze(t)
+    end
+end
+congelarTabela(BotConfig)
 
 return BotConfig

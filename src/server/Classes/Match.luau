@@ -1,15 +1,67 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerScriptService = game:GetService("ServerScriptService")
+local ServerStorage = game:GetService("ServerStorage")
 local EventBroadcaster = require(script.Parent:WaitForChild("EventBroadcaster"))
 local TrucoHandler = require(script.Parent:WaitForChild("TrucoHandler"))
 local RoundManager = require(script.Parent:WaitForChild("RoundManager"))
 local Bot = require(script.Parent:WaitForChild("Bot"))
 local DataManager = require(script.Parent.Parent:WaitForChild("DataManager"))
 local AvatarManager = require(script.Parent.Parent.Utils:WaitForChild("AvatarManager"))
+local AnalyticsManager = require(script.Parent.Parent.Analytics:WaitForChild("AnalyticsManager"))
+local ProgressionManager = require(script.Parent.Parent:WaitForChild("ProgressionManager"))
+local LiveConfigManager = require(script.Parent.Parent:WaitForChild("LiveConfigManager"))
 local EconomyConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("EconomyConfig"))
 local GameRulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("GameRulesConfig"))
 
-local BotDummyTemplate = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("BotDummy")
+local pastaAssetsServidor = ServerScriptService:FindFirstChild("Assets") or ServerScriptService:WaitForChild("Assets", 5)
+local BotDummyTemplate = (pastaAssetsServidor and pastaAssetsServidor:FindFirstChild("BotDummy"))
+    or ServerStorage:FindFirstChild("BotDummy")
+    or (ReplicatedStorage:FindFirstChild("Shared") and ReplicatedStorage.Shared:FindFirstChild("BotDummy"))
+    or ServerStorage:WaitForChild("BotDummy", 2)
+
+if BotDummyTemplate then
+    for _, desc in ipairs(BotDummyTemplate:GetDescendants()) do
+        if desc:IsA("BaseScript") then
+            desc:Destroy()
+        end
+    end
+end
+
+local BotDummyDescricaoPadrao = nil
+local function obterDescricaoPadraoBot()
+    if BotDummyDescricaoPadrao then return BotDummyDescricaoPadrao end
+    if BotDummyTemplate then
+        local hum = BotDummyTemplate:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local desc = hum:FindFirstChildOfClass("HumanoidDescription")
+            if desc then
+                BotDummyDescricaoPadrao = desc:Clone()
+                return BotDummyDescricaoPadrao
+            end
+            local ok, applied = pcall(function() return hum:GetAppliedDescription() end)
+            if ok and applied then
+                BotDummyDescricaoPadrao = applied
+                return BotDummyDescricaoPadrao
+            end
+        end
+    end
+    BotDummyDescricaoPadrao = Instance.new("HumanoidDescription")
+    return BotDummyDescricaoPadrao
+end
+
+local ESTADOS_BOT_DESATIVAR = {
+    Enum.HumanoidStateType.Climbing,
+    Enum.HumanoidStateType.Swimming,
+    Enum.HumanoidStateType.FallingDown,
+    Enum.HumanoidStateType.Ragdoll,
+    Enum.HumanoidStateType.GettingUp,
+    Enum.HumanoidStateType.Running,
+    Enum.HumanoidStateType.Jumping,
+    Enum.HumanoidStateType.Freefall,
+    Enum.HumanoidStateType.Flying,
+    Enum.HumanoidStateType.StrafingNoPhysics,
+}
 
 local ESTADOS_ATIVOS = {
     CUTTING = true,
@@ -19,13 +71,16 @@ local ESTADOS_ATIVOS = {
     SCORING = true,
 }
 
-local COR_PVP      = Color3.fromRGB(39, 174, 96)
-local COR_PRIVADA  = Color3.fromRGB(240, 160, 40)
-local COR_SOLO     = Color3.fromRGB(52, 152, 219)
-local COR_DUPLA    = Color3.fromRGB(155, 89, 182)
-local COR_TRIO     = Color3.fromRGB(26, 188, 156)
-local COR_EM_JOGO  = Color3.fromRGB(235, 165, 45)
-local COR_BG_PLACA = Color3.fromRGB(18, 18, 24)
+local COR_PVP       = Color3.fromRGB(76, 204, 96)
+local COR_PRIVADA   = Color3.fromRGB(255, 204, 54)
+local COR_SOLO      = Color3.fromRGB(76, 178, 246)
+local COR_DUPLA     = Color3.fromRGB(158, 108, 226)
+local COR_TRIO      = Color3.fromRGB(54, 198, 174)
+local COR_EM_JOGO   = Color3.fromRGB(255, 198, 48)
+local COR_BG_PLACA  = Color3.fromRGB(252, 248, 238)
+local COR_BORDA     = Color3.fromRGB(42, 36, 30)
+local COR_TINTA     = Color3.fromRGB(40, 34, 28)
+local COR_TINTA_SEC = Color3.fromRGB(98, 88, 76)
 
 local Partida = {}
 Partida.__index = Partida
@@ -49,9 +104,21 @@ function Partida.nova(modeloMesa, listaAssentosBots, tipoMesa)
     self.Assentos = {}
     self.AssentosObjetos = {}
     self.PromptsAssentos = {}
+    self.ReservasAssentos = {}
     self.BotsTemporarios = {}
     self.Placar = { TeamA = 0, TeamB = 0 }
     self.IDPartida = 1
+
+    local diffAttr = modeloMesa:GetAttribute("DificuldadeBot")
+    if type(diffAttr) == "string" then
+        self.DificuldadeMesa = diffAttr
+    elseif self.Modelo.Name == "MesaPvE_Solo_1" then
+        self.DificuldadeMesa = "Facil"
+    elseif self.TipoMesa == "MesaPvE_Trio" then
+        self.DificuldadeMesa = "Dificil"
+    else
+        self.DificuldadeMesa = "Normal"
+    end
 
     -- Metadados de Matchmaking / Salas Públicas e Privadas (UC-15)
     self.SalaCustom = false
@@ -83,16 +150,16 @@ end
 function Partida:ObterInfoModo()
     local qtdBots = #self.AssentosBots
     if qtdBots == 3 then
-        return "SOLO 1v3", "🤖 SOLO 1v3", COR_SOLO
+        return "SOLO 1v3", "SOLO 1v3", COR_SOLO
     elseif qtdBots == 2 then
-        return "DUPLA 2v2", "👥 DUPLA 2v2", COR_DUPLA
+        return "DUPLA 2v2", "DUPLA 2v2", COR_DUPLA
     elseif qtdBots == 1 then
-        return "TRIO 3v1", "🎯 TRIO 3v1", COR_TRIO
+        return "TRIO 3v1", "TRIO 3v1", COR_TRIO
     end
     if self.SalaPrivada then
-        return "PVP 4P", "🔒 PRIVADA", COR_PRIVADA
+        return "PVP 4P", "PRIVADA", COR_PRIVADA
     end
-    return "PVP 4P", "⚔️ PVP 4P", COR_PVP
+    return "PVP 4P", "PVP 4P", COR_PVP
 end
 
 function Partida:ObterRotuloModo()
@@ -160,18 +227,35 @@ function Partida:AutorizarJogador(jogador, codigoFornecido)
     return false
 end
 
+function Partida:_CadeiraDisponivelParaReserva(nomeAssento, jogadorSolicitante)
+    if self.Assentos[nomeAssento] ~= nil then return false end
+    local assento = self.AssentosObjetos[nomeAssento]
+    if not assento or assento.Occupant ~= nil then return false end
+    local reserva = self.ReservasAssentos[nomeAssento]
+    if reserva and os.clock() < reserva.expira and reserva.player ~= jogadorSolicitante then
+        return false
+    end
+    return true
+end
+
 --[[
     Retorna a primeira cadeira disponível para um humano sentar, ou nil se cheia/indisponível.
+    Em sala privada, prioriza a cadeira parceira do anfitrião (Cadeira3) para co-play na mesma dupla (P1-12).
 ]]
-function Partida:ObterPrimeiraCadeiraLivre()
+function Partida:ObterPrimeiraCadeiraLivre(jogadorSolicitante)
     if self.Estado ~= "WAITING" then return nil end
+
+    if self.SalaPrivada and self.AnfitriaoUserId and jogadorSolicitante and jogadorSolicitante.UserId ~= self.AnfitriaoUserId then
+        local anfitriaoNa1 = self.Assentos["Cadeira1"] and not self:EBot(self.Assentos["Cadeira1"]) and self.Assentos["Cadeira1"].UserId == self.AnfitriaoUserId
+        if anfitriaoNa1 and not self:EAssentoBotPermanente(3) and self:_CadeiraDisponivelParaReserva("Cadeira3", jogadorSolicitante) then
+            return "Cadeira3"
+        end
+    end
+
     for i = 1, 4 do
         local nomeAssento = "Cadeira" .. i
-        if not self:EAssentoBotPermanente(i) and self.Assentos[nomeAssento] == nil then
-            local assento = self.AssentosObjetos[nomeAssento]
-            if assento and assento.Occupant == nil then
-                return nomeAssento
-            end
+        if not self:EAssentoBotPermanente(i) and self:_CadeiraDisponivelParaReserva(nomeAssento, jogadorSolicitante) then
+            return nomeAssento
         end
     end
     return nil
@@ -227,6 +311,13 @@ function Partida:ConfigurarAssentos()
 
             self.AssentosObjetos[idCadeira] = objetoAssento
 
+            -- Remove quaisquer SeatWeld órfãos salvos acidentalmente no Place (P0-11)
+            for _, filhoAssento in ipairs(objetoAssento:GetChildren()) do
+                if filhoAssento.Name == "SeatWeld" and filhoAssento:IsA("JointInstance") and filhoAssento.Part1 == nil then
+                    filhoAssento:Destroy()
+                end
+            end
+
             -- Desativa toque automático no Seat para impedir sentar acidentalmente ao esbarrar (UC-15)
             objetoAssento.CanTouch = false
             objetoAssento.Disabled = ehBotFixo == true
@@ -259,14 +350,6 @@ function Partida:ConfigurarAssentos()
             end)
         end
     end
-
-    task.spawn(function()
-        while task.wait(1) do
-            if self.Estado == "WAITING" and self:ContarJogadores() == 4 then
-                self:IniciarContagem()
-            end
-        end
-    end)
 end
 
 --[[
@@ -299,55 +382,73 @@ function Partida:CriarBillboardMesa()
     card.BackgroundTransparency = 0.14
     card.BorderSizePixel = 0
     card.Parent = bb
-    Instance.new("UICorner", card).CornerRadius = UDim.new(0.16, 0)
 
     local stroke = Instance.new("UIStroke", card)
-    stroke.Thickness = 2.2
-    stroke.Color = COR_PVP
-    stroke.Transparency = 0.1
+    stroke.Thickness = 3
+    stroke.Color = COR_BORDA
+    stroke.LineJoinMode = Enum.LineJoinMode.Miter
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
-    local pad = Instance.new("UIPadding", card)
-    pad.PaddingTop = UDim.new(0.08, 0)
-    pad.PaddingBottom = UDim.new(0.08, 0)
-    pad.PaddingLeft = UDim.new(0.07, 0)
-    pad.PaddingRight = UDim.new(0.07, 0)
+    -- Faixa superior colorida pontuda (estilo placas handmade)
+    local faixaModo = Instance.new("Frame")
+    faixaModo.Name = "FaixaModo"
+    faixaModo.Size = UDim2.new(1, 0, 0.34, 0)
+    faixaModo.Position = UDim2.new(0, 0, 0, 0)
+    faixaModo.BackgroundColor3 = COR_PVP
+    faixaModo.BackgroundTransparency = 0.06
+    faixaModo.BorderSizePixel = 0
+    faixaModo.Parent = card
+
+    local divModo = Instance.new("Frame")
+    divModo.Size = UDim2.new(1, 0, 0, 3)
+    divModo.Position = UDim2.new(0, 0, 1, 0)
+    divModo.AnchorPoint = Vector2.new(0, 1)
+    divModo.BackgroundColor3 = COR_BORDA
+    divModo.BorderSizePixel = 0
+    divModo.Parent = faixaModo
 
     local lblModo = Instance.new("TextLabel")
     lblModo.Name = "LblModo"
-    lblModo.Size = UDim2.new(1, 0, 0.30, 0)
-    lblModo.Position = UDim2.new(0, 0, 0, 0)
+    lblModo.Size = UDim2.new(0.92, 0, 0.82, 0)
+    lblModo.Position = UDim2.new(0.5, 0, 0.48, 0)
+    lblModo.AnchorPoint = Vector2.new(0.5, 0.5)
     lblModo.BackgroundTransparency = 1
-    lblModo.Font = Enum.Font.GothamBlack
+    lblModo.Font = Enum.Font.FredokaOne
     lblModo.TextScaled = true
-    lblModo.TextColor3 = COR_PVP
-    lblModo.Text = "⚔️ PVP 4P"
-    lblModo.Parent = card
+    lblModo.TextColor3 = Color3.new(1, 1, 1)
+    lblModo.TextStrokeColor3 = COR_BORDA
+    lblModo.TextStrokeTransparency = 0.15
+    lblModo.Text = "PVP 4P"
+    lblModo.Parent = faixaModo
 
     local lblPrincipal = Instance.new("TextLabel")
     lblPrincipal.Name = "LblPrincipal"
-    lblPrincipal.Size = UDim2.new(1, 0, 0.42, 0)
-    lblPrincipal.Position = UDim2.new(0, 0, 0.30, 0)
+    lblPrincipal.Size = UDim2.new(0.92, 0, 0.36, 0)
+    lblPrincipal.Position = UDim2.new(0.5, 0, 0.37, 0)
+    lblPrincipal.AnchorPoint = Vector2.new(0.5, 0)
     lblPrincipal.BackgroundTransparency = 1
-    lblPrincipal.Font = Enum.Font.GothamBlack
+    lblPrincipal.Font = Enum.Font.FredokaOne
     lblPrincipal.TextScaled = true
-    lblPrincipal.TextColor3 = Color3.new(1, 1, 1)
-    lblPrincipal.Text = "🪑 0/4  •  4 vagas"
+    lblPrincipal.TextColor3 = COR_TINTA
+    lblPrincipal.Text = "0/4  |  4 vagas"
     lblPrincipal.Parent = card
 
     local lblSub = Instance.new("TextLabel")
     lblSub.Name = "LblSub"
-    lblSub.Size = UDim2.new(1, 0, 0.26, 0)
-    lblSub.Position = UDim2.new(0, 0, 0.74, 0)
+    lblSub.Size = UDim2.new(0.92, 0, 0.22, 0)
+    lblSub.Position = UDim2.new(0.5, 0, 0.75, 0)
+    lblSub.AnchorPoint = Vector2.new(0.5, 0)
     lblSub.BackgroundTransparency = 1
-    lblSub.Font = Enum.Font.GothamMedium
+    lblSub.Font = Enum.Font.Cartoon
     lblSub.TextScaled = true
-    lblSub.TextColor3 = Color3.fromRGB(185, 190, 205)
-    lblSub.Text = "Pressione [E] na cadeira"
+    lblSub.TextColor3 = COR_TINTA_SEC
+    lblSub.Text = "Aperte [E] na cadeira"
     lblSub.Parent = card
 
     self.BillboardRefs = {
         Gui = bb,
         Card = card,
+        FaixaModo = faixaModo,
         Stroke = stroke,
         LblModo = lblModo,
         LblPrincipal = lblPrincipal,
@@ -367,58 +468,70 @@ function Partida:AtualizarBillboardMesa()
     local livres = math.max(0, GameRulesConfig.MAX_PLAYERS - ocupados)
 
     if self.SalaCustom and self.NomeSala and self.NomeSala ~= "" then
-        refs.LblModo.Text = modoBadge .. "  •  " .. self.NomeSala
+        refs.LblModo.Text = modoBadge .. "  |  " .. self.NomeSala
     else
         refs.LblModo.Text = modoBadge
     end
 
+    local function aplicarCorFaixa(corBg)
+        if refs.FaixaModo then
+            refs.FaixaModo.BackgroundColor3 = corBg
+        end
+        local lum = (corBg.R * 0.299) + (corBg.G * 0.587) + (corBg.B * 0.114)
+        if lum > 0.65 then
+            refs.LblModo.TextColor3 = COR_TINTA
+            refs.LblModo.TextStrokeTransparency = 1
+        else
+            refs.LblModo.TextColor3 = Color3.new(1, 1, 1)
+            refs.LblModo.TextStrokeColor3 = COR_BORDA
+            refs.LblModo.TextStrokeTransparency = 0.15
+        end
+    end
+
     if self.Estado == "WAITING" then
-        refs.Stroke.Color = corModo
-        refs.LblModo.TextColor3 = corModo
+        aplicarCorFaixa(corModo)
 
         local sufixoVagas = (livres == 1) and "1 vaga!" or (tostring(livres) .. " vagas")
-        refs.LblPrincipal.Text = string.format("🪑 %d/4  •  %s", ocupados, sufixoVagas)
-        refs.LblPrincipal.TextColor3 = (livres == 1) and Color3.fromRGB(255, 220, 80) or Color3.new(1, 1, 1)
+        refs.LblPrincipal.Text = string.format("%d/4  |  %s", ocupados, sufixoVagas)
+        refs.LblPrincipal.TextColor3 = (livres == 1) and Color3.fromRGB(186, 118, 12) or COR_TINTA
 
         if self.SalaPrivada then
-            refs.LblSub.Text = "🔒 Mesa Privada • Entre pelo menu Mesas"
-            refs.LblSub.TextColor3 = Color3.fromRGB(255, 210, 120)
+            refs.LblSub.Text = "Mesa Privada | Use o menu Mesas"
+            refs.LblSub.TextColor3 = Color3.fromRGB(168, 112, 16)
         elseif ocupados > 0 and not self.UsaBots then
-            refs.LblSub.Text = "Aguardando jogadores • [E] Sentar"
-            refs.LblSub.TextColor3 = Color3.fromRGB(145, 235, 175)
+            refs.LblSub.Text = "Aguardando jogadores | [E] Sentar"
+            refs.LblSub.TextColor3 = Color3.fromRGB(36, 132, 54)
         else
-            refs.LblSub.Text = "Aberta • [E] na cadeira ou Jogar Agora"
-            refs.LblSub.TextColor3 = Color3.fromRGB(185, 190, 205)
+            refs.LblSub.Text = "Aberta | [E] na cadeira ou Jogar Agora"
+            refs.LblSub.TextColor3 = COR_TINTA_SEC
         end
     elseif self.Estado == "COUNTDOWN" then
-        refs.Stroke.Color = COR_EM_JOGO
-        refs.LblModo.TextColor3 = COR_EM_JOGO
-        refs.LblPrincipal.Text = "⏱️ INICIANDO  •  4/4"
-        refs.LblPrincipal.TextColor3 = Color3.fromRGB(255, 225, 100)
+        aplicarCorFaixa(COR_EM_JOGO)
+        refs.LblPrincipal.Text = "INICIANDO  |  4/4"
+        refs.LblPrincipal.TextColor3 = Color3.fromRGB(186, 118, 12)
         refs.LblSub.Text = "Preparando baralho..."
-        refs.LblSub.TextColor3 = Color3.fromRGB(215, 215, 225)
+        refs.LblSub.TextColor3 = COR_TINTA_SEC
     else
-        refs.Stroke.Color = COR_EM_JOGO
-        refs.LblModo.TextColor3 = COR_EM_JOGO
-        refs.LblPrincipal.Text = string.format("🃏 %d x %d", self.Placar.TeamA, self.Placar.TeamB)
-        refs.LblPrincipal.TextColor3 = Color3.new(1, 1, 1)
+        aplicarCorFaixa(COR_EM_JOGO)
+        refs.LblPrincipal.Text = string.format("PLACAR: %d x %d", self.Placar.TeamA, self.Placar.TeamB)
+        refs.LblPrincipal.TextColor3 = COR_TINTA
 
         local valorMao = self.RoundManager and self.RoundManager.ValorRodada or 1
         local infoSub
         if self.Placar.TeamA == 11 and self.Placar.TeamB == 11 then
-            infoSub = "⚔️ Mão de Ferro • Vale 3"
+            infoSub = "Mão de Ferro | Vale 3"
         elseif self.Estado == "ELEVEN_DECISION" or self.Placar.TeamA == 11 or self.Placar.TeamB == 11 then
-            infoSub = "🔥 Mão de Onze • Vale 3"
+            infoSub = "Mão de Onze | Vale 3"
         else
-            infoSub = "Em jogo • Vale " .. tostring(valorMao) .. (valorMao == 1 and " pt" or " pts")
+            infoSub = "Em jogo | Vale " .. tostring(valorMao) .. (valorMao == 1 and " pt" or " pts")
         end
 
         local qtdSub = self:ContarBotsTemporarios()
         if qtdSub > 0 then
-            infoSub = infoSub .. " • 🤖 Sub"
+            infoSub = infoSub .. " | Bot Sub"
         end
         refs.LblSub.Text = infoSub
-        refs.LblSub.TextColor3 = Color3.fromRGB(240, 200, 120)
+        refs.LblSub.TextColor3 = Color3.fromRGB(168, 112, 16)
     end
 end
 
@@ -491,7 +604,7 @@ function Partida:SentarJogadorNoAssento(jogador, nomeAssento, codigoFornecido)
         return false, "Código inválido para esta mesa privada."
     end
 
-    local alvoCadeira = nomeAssento or self:ObterPrimeiraCadeiraLivre()
+    local alvoCadeira = nomeAssento or self:ObterPrimeiraCadeiraLivre(jogador)
     if not alvoCadeira then
         return false, "Esta mesa está lotada."
     end
@@ -500,8 +613,8 @@ function Partida:SentarJogadorNoAssento(jogador, nomeAssento, codigoFornecido)
     if numAssento and self:EAssentoBotPermanente(numAssento) then
         return false, "Esta cadeira é reservada para um Bot."
     end
-    if self.Assentos[alvoCadeira] ~= nil then
-        return false, "Esta cadeira já está ocupada."
+    if not self:_CadeiraDisponivelParaReserva(alvoCadeira, jogador) then
+        return false, "Esta cadeira acabou de ser reservada por outro jogador."
     end
 
     local assento = self.AssentosObjetos[alvoCadeira]
@@ -516,19 +629,45 @@ function Partida:SentarJogadorNoAssento(jogador, nomeAssento, codigoFornecido)
         return false, "Aguarde seu personagem carregar para sentar."
     end
 
+    -- Reserva atômica antes de qualquer yield (P1-5)
+    self.ReservasAssentos[alvoCadeira] = { player = jogador, expira = os.clock() + 1.5 }
+
     -- Se o jogador já está sentado em outra cadeira em WAITING, levanta antes de transferir
     if humanoide.SeatPart and humanoide.SeatPart ~= assento then
+        local weldAntigo = humanoide.SeatPart:FindFirstChild("SeatWeld")
+        if weldAntigo then weldAntigo:Destroy() end
         humanoide.Sit = false
         task.wait(0.08)
+        if not jogador.Parent or not personagem.Parent or humanoide.Health <= 0 then
+            self.ReservasAssentos[alvoCadeira] = nil
+            return false, "Personagem indisponível."
+        end
         if self.Estado ~= "WAITING" or self.Assentos[alvoCadeira] ~= nil or assento.Occupant ~= nil then
+            self.ReservasAssentos[alvoCadeira] = nil
             return false, "A cadeira foi ocupada. Tente novamente."
         end
     end
 
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
     assento.Disabled = false
     personagem:PivotTo(assento.CFrame * CFrame.new(0, 2.2, 0))
     assento:Sit(humanoide)
 
+    -- Confirma que o SeatWeld realmente conectou antes de considerar sucesso (cooldown 3s do Seat)
+    local inicioSit = os.clock()
+    while assento.Occupant ~= humanoide and (os.clock() - inicioSit) < 0.35 do
+        if not jogador.Parent or not personagem.Parent then break end
+        assento:Sit(humanoide)
+        task.wait(0.05)
+    end
+
+    if assento.Occupant ~= humanoide then
+        self.ReservasAssentos[alvoCadeira] = nil
+        return false, "Não foi possível sentar na cadeira agora. Tente novamente."
+    end
+
+    self.ReservasAssentos[alvoCadeira] = nil
     return true, "Você entrou em " .. self:ObterNomeExibicao() .. "!"
 end
 
@@ -542,7 +681,7 @@ function Partida:InicializarBots()
         local nomeAssento = "Cadeira" .. indexAssento
         local nomeExibicao = mapaNomes[indexAssento] or ("Bot " .. indexAssento)
 
-        local novoBot = Bot.novo(nomeExibicao, nomeAssento, self, nil, false)
+        local novoBot = Bot.novo(nomeExibicao, nomeAssento, self, self.DificuldadeMesa, false)
         self.Assentos[nomeAssento] = novoBot
         self:GerarBotVisual(nomeAssento, nomeExibicao)
     end
@@ -576,14 +715,24 @@ function Partida:ProcessarMudancaAssento(assento, nomeAssento)
             if (numAssento and self:EAssentoBotPermanente(numAssento))
                 or self.Estado ~= "WAITING"
                 or (self.SalaPrivada and not self:AutorizarJogador(jogador, nil)) then
+                local weld = assento:FindFirstChild("SeatWeld")
+                if weld then weld:Destroy() end
                 humanoide.Jump = true
                 humanoide.Sit = false
                 return
             end
 
+            self.ReservasAssentos[nomeAssento] = nil
             self.Assentos[nomeAssento] = jogador
+            self.FunnelSessaoPorJogador = self.FunnelSessaoPorJogador or {}
+            local sid = AnalyticsManager.IniciarSessaoFunil(jogador, "MatchFlow")
+            self.FunnelSessaoPorJogador[jogador] = sid
+            AnalyticsManager.RegistrarPassoOnboarding(jogador, 5, "SeatedFirstTable")
+            AnalyticsManager.RegistrarPassoFunil(jogador, "MatchFlow", sid, 1, "JoinedTable", { self.ModoJogo or "PvP" })
             if self.OnPlayerJoin then self.OnPlayerJoin(jogador) end
 
+            local equipeJog = self:ObterEquipe(jogador)
+            EventBroadcaster.ParaJogador(jogador, "SEAT_SYNC", { Assento = nomeAssento, Equipe = equipeJog, Modo = self.ModoJogo }, self.VerificarBot)
             EventBroadcaster.ParaJogador(jogador, "SHOW_SCOREBOARD", nil, self.VerificarBot)
             EventBroadcaster.ParaJogador(jogador, "UPDATE_SCORE", self.Placar, self.VerificarBot)
             EventBroadcaster.ParaJogador(jogador, "WAITING", 0, self.VerificarBot)
@@ -647,7 +796,7 @@ end
 ]]
 function Partida:SubstituirPorBotTemporario(nomeAssento, jogadorAntigo)
     local nomeBot = "[BOT] " .. (jogadorAntigo.Name or "Sub")
-    local botTemp = Bot.novo(nomeBot, nomeAssento, self, nil, true)
+    local botTemp = Bot.novo(nomeBot, nomeAssento, self, self.DificuldadeMesa, true)
 
     self.Assentos[nomeAssento] = botTemp
     self.BotsTemporarios[nomeAssento] = botTemp
@@ -736,9 +885,16 @@ function Partida:IniciarContagem()
     self.Estado = "COUNTDOWN"
     self:AtualizarEstadoVisualMesa()
 
-    for i = 5, 0, -1 do
+    local duracao = (self.TipoMesa == "MesaPvE_Solo")
+        and (GameRulesConfig.Tempos.CountdownSolo or 3)
+        or (GameRulesConfig.Tempos.CountdownInicio or 5)
+
+    for i = duracao, 1, -1 do
         if self:ContarJogadores() < 4 then
             self.Estado = "WAITING"
+            if self:ContarHumanos() == 0 then
+                self:LimparConfiguracaoSala()
+            end
             EventBroadcaster.ParaTodos(self.Assentos, "WAITING", 0, self.VerificarBot)
             self:AtualizarEstadoVisualMesa()
             return
@@ -749,6 +905,9 @@ function Partida:IniciarContagem()
 
     if self.Estado ~= "COUNTDOWN" or self:ContarJogadores() < 4 then
         self.Estado = "WAITING"
+        if self:ContarHumanos() == 0 then
+            self:LimparConfiguracaoSala()
+        end
         self:AtualizarEstadoVisualMesa()
         return
     end
@@ -762,9 +921,16 @@ end
 ]]
 function Partida:ComecarJogo()
     self.IDPartida = (self.IDPartida or 0) + 1
+    self.TempoInicioPartida = os.clock()
     self:DefinirPuloJogadores(false)
     self.Placar = {TeamA = 0, TeamB = 0}
     self.RoundManager.IndexDistribuidor = math.random(1, 4)
+
+    for _, jog in pairs(self.Assentos) do
+        if not self:EBot(jog) and self.FunnelSessaoPorJogador and self.FunnelSessaoPorJogador[jog] then
+            AnalyticsManager.RegistrarPassoFunil(jog, "MatchFlow", self.FunnelSessaoPorJogador[jog], 2, "MatchStarted", { self.ModoJogo or "PvP" })
+        end
+    end
 
     -- Aplica as skins dos amigos nos bots de forma assíncrona
     task.spawn(function() self:DefinirSkinsDosBots() end)
@@ -778,6 +944,7 @@ end
     A lógica varia conforme a quantidade de jogadores.
 ]]
 function Partida:DefinirSkinsDosBots()
+    local idPartidaCaptura = self.IDPartida
     local humanos = self:ObterHumanos()
     local bots = {}
     for _, p in pairs(self.Assentos) do if self:EBot(p) and not p.Temporario then table.insert(bots, p) end end
@@ -804,16 +971,20 @@ function Partida:DefinirSkinsDosBots()
         avatares, amigosUsados = AvatarManager.GetRandomFriendAvatars(jogadorAleatorio, 1)
     end
 
+    if self.IDPartida ~= idPartidaCaptura then return end
+
     if #avatares > 0 then
         for i, bot in ipairs(bots) do
+            if self.IDPartida ~= idPartidaCaptura then return end
             if avatares[i] then
                 local assentoBot = self.Modelo:FindFirstChild("Cadeiras"):FindFirstChild(bot.NomeAssento)
                 if assentoBot then
                     local botVisual = assentoBot:FindFirstChild(bot.Nome)
                     if botVisual and botVisual:FindFirstChild("Humanoid") then
                         pcall(function()
-                            botVisual.Humanoid:ApplyDescription(avatares[i])
+                            botVisual.Humanoid:ApplyDescriptionAsync(avatares[i])
                         end)
+                        if self.IDPartida ~= idPartidaCaptura then return end
                         local banco = assentoBot:FindFirstChildWhichIsA("Seat")
                         if banco then
                             self:SentarBotNoBanco(botVisual, banco)
@@ -851,6 +1022,7 @@ end
 ]]
 function Partida:ResetarPartida(motivo)
     self.IDPartida = (self.IDPartida or 0) + 1
+    local idPartidaReset = self.IDPartida
     self:DefinirPuloJogadores(true)
     EventBroadcaster.ParaTodos(self.Assentos, "HIDE_GAME_UI", 0, self.VerificarBot)
     EventBroadcaster.ParaTodos(self.Assentos, "HIDE_SCOREBOARD", 0, self.VerificarBot)
@@ -860,28 +1032,28 @@ function Partida:ResetarPartida(motivo)
     self.RoundManager:ResetarEstado()
     self.TrucoHandler:Resetar()
 
-    -- Remove quaisquer Bots substitutos temporários de anti-abandono
+    -- Remove quaisquer Bots substitutos temporários de anti-abandono e libera bots de preenchimento PvP
     self:RemoverBotsTemporarios()
 
-    -- Reseta a aparência dos bots permanentes para a padrão
+    -- Reseta a aparência dos bots permanentes usando descrição em cache sem bloquear (P1-8)
+    local descPadrao = obterDescricaoPadraoBot()
     for _, bot in pairs(self.Assentos) do
         if self:EBot(bot) then
             local assentoBot = self.Modelo:FindFirstChild("Cadeiras"):FindFirstChild(bot.NomeAssento)
             if assentoBot then
                 local botVisual = assentoBot:FindFirstChild(bot.Nome)
-                if botVisual then
-                    local templateLimpo = BotDummyTemplate:Clone()
-                    local humanoidLimpo = templateLimpo:FindFirstChild("Humanoid")
-                    if humanoidLimpo then
+                if botVisual and botVisual:FindFirstChild("Humanoid") then
+                    task.spawn(function()
+                        if self.IDPartida ~= idPartidaReset then return end
                         pcall(function()
-                            botVisual.Humanoid:ApplyDescription(humanoidLimpo:GetAppliedDescription())
+                            botVisual.Humanoid:ApplyDescriptionAsync(descPadrao)
                         end)
+                        if self.IDPartida ~= idPartidaReset then return end
                         local banco = assentoBot:FindFirstChildWhichIsA("Seat")
                         if banco then
                             self:SentarBotNoBanco(botVisual, banco)
                         end
-                    end
-                    templateLimpo:Destroy()
+                    end)
                 end
             end
         end
@@ -892,6 +1064,114 @@ function Partida:ResetarPartida(motivo)
     end
 
     self:AtualizarEstadoVisualMesa()
+
+    -- Reenvia estado WAITING e inicia contagem apenas se 4 jogadores permanecerem sentados
+    for _, jog in pairs(self.Assentos) do
+        if not self:EBot(jog) then
+            EventBroadcaster.ParaJogador(jog, "SHOW_SCOREBOARD", nil, self.VerificarBot)
+            EventBroadcaster.ParaJogador(jog, "UPDATE_SCORE", self.Placar, self.VerificarBot)
+            EventBroadcaster.ParaJogador(jog, "WAITING", 0, self.VerificarBot)
+        end
+    end
+    if self:ContarJogadores() == 4 and self:ContarHumanos() > 0 then
+        task.spawn(function()
+            self:IniciarContagem()
+        end)
+    end
+end
+
+function Partida:TratarJogadorAFK(jogador)
+    local nomeAssento = self:ObterNomeAssentoDoJogador(jogador)
+    if not nomeAssento or not self:EstaEmPartidaAtiva() then return end
+
+    local personagem = jogador.Character
+    local humanoide = personagem and personagem:FindFirstChildOfClass("Humanoid")
+    if humanoide then
+        humanoide.UseJumpPower = true
+        humanoide.JumpPower = 50
+        if humanoide.SeatPart then
+            local weld = humanoide.SeatPart:FindFirstChild("SeatWeld")
+            if weld then weld:Destroy() end
+            humanoide.Sit = false
+        end
+    end
+    self:_TratarSaidaHumanoDoAssento(nomeAssento, jogador)
+end
+
+function Partida:SolicitarSaidaMesa(jogador)
+    local nomeAssento = self:ObterNomeAssentoDoJogador(jogador)
+    if not nomeAssento then return false end
+
+    local assento = self.AssentosObjetos[nomeAssento]
+    if assento then
+        local weld = assento:FindFirstChild("SeatWeld")
+        if weld then weld:Destroy() end
+    end
+    local personagem = jogador.Character
+    local humanoide = personagem and personagem:FindFirstChildOfClass("Humanoid")
+    if humanoide then
+        humanoide.UseJumpPower = true
+        humanoide.JumpPower = 50
+        humanoide.Sit = false
+    end
+    self:_TratarSaidaHumanoDoAssento(nomeAssento, jogador)
+    return true
+end
+
+function Partida:TrocarDupla(jogador)
+    if self.Estado ~= "WAITING" then return false, "Só é possível trocar de dupla antes da partida iniciar." end
+    local assentoAtual = self:ObterNomeAssentoDoJogador(jogador)
+    if not assentoAtual then return false, "Você não está sentado nesta mesa." end
+    local eqAtual = self:ObterEquipe(jogador)
+    local alvoCadeira = nil
+    for i = 1, 4 do
+        local cand = "Cadeira" .. i
+        local eqCand = (i % 2 == 1) and "A" or "B"
+        if eqCand ~= eqAtual and not self:EAssentoBotPermanente(i) and self:_CadeiraDisponivelParaReserva(cand, jogador) then
+            alvoCadeira = cand
+            break
+        end
+    end
+    if not alvoCadeira then
+        return false, "Não há cadeira livre no outro time agora."
+    end
+    return self:SentarJogadorNoAssento(jogador, alvoCadeira, nil)
+end
+
+function Partida:CompletarComBots(jogador)
+    if self.Estado ~= "WAITING" or self.UsaBots then
+        return false, "Disponível apenas em mesas PvP aguardando jogadores."
+    end
+    if self:ObterNomeAssentoDoJogador(jogador) == nil then
+        return false, "Sente-se na mesa primeiro."
+    end
+    if self:ContarHumanos() == 0 then
+        return false, "Nenhum jogador humano sentado."
+    end
+
+    local preenchidos = 0
+    for i = 1, 4 do
+        local nomeAssento = "Cadeira" .. i
+        if self.Assentos[nomeAssento] == nil then
+            local nomeBot = "[BOT] Parceiro " .. i
+            local botTemp = Bot.novo(nomeBot, nomeAssento, self, "Normal", true)
+            self.Assentos[nomeAssento] = botTemp
+            self.BotsTemporarios[nomeAssento] = botTemp
+            local assento = self.AssentosObjetos[nomeAssento]
+            if assento then assento.Disabled = true end
+            self:GerarBotVisual(nomeAssento, nomeBot)
+            preenchidos += 1
+        end
+    end
+
+    if preenchidos > 0 then
+        self:AtualizarEstadoVisualMesa()
+        if self:ContarJogadores() == 4 then
+            task.spawn(function() self:IniciarContagem() end)
+        end
+        return true, "Mesa completada com Bots!"
+    end
+    return false, "A mesa já está completa."
 end
 
 --[[
@@ -914,10 +1194,11 @@ end
 ]]
 function Partida:ProcessarAcaoTruco(jogador, acao, subAcao)
     if acao == "Request" then
-        self.TrucoHandler:ProcessarRequest(jogador)
+        return self.TrucoHandler:ProcessarRequest(jogador)
     elseif acao == "Response" then
         self.TrucoHandler:ProcessarResponse(jogador, subAcao)
     end
+    return false
 end
 
 --[[
@@ -970,33 +1251,79 @@ function Partida:FinalizarMao(equipeVencedora, valorRodada)
     self:AtualizarEstadoVisualMesa()
 
     local idPartidaAtual = self.IDPartida
-    task.wait(3)
+    task.wait(GameRulesConfig.Tempos.EsperaFinalizacaoMao or 3)
     if self.IDPartida ~= idPartidaAtual or self.Estado ~= "SCORING" then return end
 
     local ptsMaximo = GameRulesConfig.PONTOS_VITORIA_PARTIDA
     if self.Placar.TeamA >= ptsMaximo or self.Placar.TeamB >= ptsMaximo then
         local equipeCampeao = (self.Placar.TeamA >= ptsMaximo) and "A" or "B"
-        EventBroadcaster.ParaTodos(self.Assentos, "MATCH_WON", self:ObterNomesEquipe(equipeCampeao) .. " Venceram!", self.VerificarBot)
-
-        local configRecompensa = self.UsaBots and EconomyConfig.Recompensas.PvE or EconomyConfig.Recompensas.PvP
+        local temBots = self.UsaBots or (self:ContarBotsTemporarios() > 0)
+        local configRecompensa = temBots and EconomyConfig.Recompensas.PvE or EconomyConfig.Recompensas.PvP
         local ptsVitoria = configRecompensa.Vitoria
         local ptsDerrota = configRecompensa.Derrota
 
-        for _, jog in pairs(self.Assentos) do
-            if not self:EBot(jog) then
-                if self:ObterEquipe(jog) == equipeCampeao then
-                    DataManager.AdicionarPontos(jog, ptsVitoria)
-                    DataManager.RegistrarResultadoPartida(jog, true)
-                    EventBroadcaster.ParaJogador(jog, "UPDATE_STATUS", "Você ganhou +" .. ptsVitoria .. " Pontos!", self.VerificarBot)
-                else
-                    DataManager.AdicionarPontos(jog, ptsDerrota)
-                    DataManager.RegistrarResultadoPartida(jog, false)
-                    EventBroadcaster.ParaJogador(jog, "UPDATE_STATUS", "Você ganhou +" .. ptsDerrota .. " Pontos de consolação.", self.VerificarBot)
+        -- Verifica co-play com amigo na mesa para bônus social (+20% Pontos, P1-12)
+        local humanos = self:ObterHumanos()
+        local temAmigoNaMesa = {}
+        for _, h1 in ipairs(humanos) do
+            for _, h2 in ipairs(humanos) do
+                if h1 ~= h2 then
+                    local okAmigo, ehAmigo = pcall(function() return h1:IsFriendsWithAsync(h2.UserId) end)
+                    if okAmigo and ehAmigo then
+                        temAmigoNaMesa[h1] = true
+                        break
+                    end
                 end
             end
         end
 
-        task.wait(GameRulesConfig.Tempos.EsperaFinalizacaoPartida)
+        local tempoEsperaFim = GameRulesConfig.Tempos.EsperaFinalizacaoPartida or 10
+        local resumoVitoria = {
+            Texto = self:ObterNomesEquipe(equipeCampeao) .. " Venceram!",
+            EquipeVencedora = equipeCampeao,
+            Duracao = tempoEsperaFim,
+        }
+        EventBroadcaster.ParaTodos(self.Assentos, "MATCH_WON", resumoVitoria, self.VerificarBot)
+
+        local duracaoPartida = math.max(1, math.round(os.clock() - (self.TempoInicioPartida or os.clock())))
+        local bucketDur = (duracaoPartida < 120 and "Under2m")
+            or (duracaoPartida < 300 and "2to5m")
+            or (duracaoPartida < 600 and "5to10m")
+            or "Over10m"
+
+        for _, jog in pairs(self.Assentos) do
+            if not self:EBot(jog) then
+                local venceu = (self:ObterEquipe(jog) == equipeCampeao)
+                local basePts = venceu and ptsVitoria or ptsDerrota
+                local multLive = math.clamp(LiveConfigManager.ObterNumero("BonusPontosMultiplicador", jog), 0.5, 5)
+                local baseComMult = math.round(basePts * multLive)
+                local bonusAmigo = temAmigoNaMesa[jog] and math.round(baseComMult * 0.2) or 0
+                local totalPts = baseComMult + bonusAmigo
+
+                DataManager.AdicionarPontos(jog, totalPts, {
+                    TipoTransacao = (self.ModoJogo or "PvP") .. (venceu and "Win" or "Loss"),
+                    ItemSku = self.TipoMesa or "Mesa",
+                })
+                DataManager.RegistrarResultadoPartida(jog, venceu)
+                ProgressionManager.RegistrarPartidaConcluida(jog, venceu, self.ModoJogo or "PvP")
+
+                AnalyticsManager.RegistrarPassoOnboarding(jog, 7, "FirstMatchCompleted")
+                if self.FunnelSessaoPorJogador and self.FunnelSessaoPorJogador[jog] then
+                    AnalyticsManager.RegistrarPassoFunil(jog, "MatchFlow", self.FunnelSessaoPorJogador[jog], 4, "MatchCompleted", { venceu and "Win" or "Loss" })
+                end
+                AnalyticsManager.RegistrarEventoCustom(jog, "MatchOutcome", 1, { venceu and "Win" or "Loss", self.ModoJogo or "PvP" })
+                AnalyticsManager.RegistrarEventoCustom(jog, "MatchDuration", duracaoPartida, { bucketDur, self.ModoJogo or "PvP" })
+
+                local msgExtra = bonusAmigo > 0 and (" (inclui +" .. bonusAmigo .. " bônus amigo!)") or ""
+                if venceu then
+                    EventBroadcaster.ParaJogador(jog, "UPDATE_STATUS", "Você ganhou +" .. totalPts .. " Pontos!" .. msgExtra, self.VerificarBot)
+                else
+                    EventBroadcaster.ParaJogador(jog, "UPDATE_STATUS", "Você ganhou +" .. totalPts .. " Pontos de consolação." .. msgExtra, self.VerificarBot)
+                end
+            end
+        end
+
+        task.wait(tempoEsperaFim)
         if self.IDPartida ~= idPartidaAtual then return end
         self:ResetarPartida("Nova Partida")
     else
@@ -1030,15 +1357,25 @@ function Partida:OnTrucoAceito(valorAtualizado, equipeQuePediu)
         end
     end
 
-    -- Religa o "cérebro" do bot se for a vez dele jogar a carta
+    -- Ressincroniza o turno para clientes humanos e bots após aceitar Truco
     local jogadorVez = self.Assentos["Cadeira"..self.RoundManager.IndexTurnoAtual]
-    if self:EBot(jogadorVez) then
-        local numRodada = self.RoundManager.QuedasGanhas.TeamA + self.RoundManager.QuedasGanhas.TeamB + 1
-        task.delay(1.5, function()
-            if self.Estado == "PLAYING" and not self.TrucoHandler.Estado.AguardandoResposta then
-                jogadorVez:JogarTurno(numRodada, self.RoundManager.ViraAtual, self.RoundManager.CartasNaMesa, valorAtualizado, valorAtualizado)
-            end
-        end)
+    if jogadorVez then
+        local numRodada = #self.RoundManager.HistoricoQuedas + 1
+        local nomeVez = self:EBot(jogadorVez) and jogadorVez.Nome or jogadorVez.Name
+        EventBroadcaster.AtualizarTurno(self:ObterHumanos(), nomeVez, numRodada)
+
+        if self:EBot(jogadorVez) then
+            local idPartidaAtual = self.IDPartida
+            local idRodadaAtual = self.RoundManager.IDRodada
+            task.delay(1.5, function()
+                if self.IDPartida == idPartidaAtual
+                    and self.RoundManager.IDRodada == idRodadaAtual
+                    and self.Estado == "PLAYING"
+                    and not self.TrucoHandler.Estado.AguardandoResposta then
+                    jogadorVez:JogarTurno(numRodada, self.RoundManager.ViraAtual, self.RoundManager.CartasNaMesa, valorAtualizado, valorAtualizado)
+                end
+            end)
+        end
     end
 end
 
@@ -1123,13 +1460,14 @@ end
     @return string: O identificador da equipe ("A" ou "B").
 ]]
 function Partida:ObterEquipe(jogador)
+    if not jogador then return nil end
     for nomeAssento, jog in pairs(self.Assentos) do
         if jog == jogador then
             local n = tonumber(nomeAssento:match("%d+"))
-            return (n % 2 == 1) and "A" or "B"
+            return n and ((n % 2 == 1) and "A" or "B") or nil
         end
     end
-    return "A"
+    return nil
 end
 
 --[[
@@ -1139,6 +1477,7 @@ end
 ]]
 function Partida:ObterParceiro(jogador)
     local minhaEq = self:ObterEquipe(jogador)
+    if not minhaEq then return nil end
     for _, jog in pairs(self.Assentos) do
         if jog ~= jogador and self:ObterEquipe(jog) == minhaEq then return jog end
     end
@@ -1177,11 +1516,16 @@ function Partida:SentarBotNoBanco(botVisual, banco)
         end
     end
 
-    -- 2. Desativa colisão e massa de todas as partes e acessórios (impede que chapéus/halos empurrem o bot pro ar)
+    -- 2. Desativa colisão, queries espaciais e massa de todas as partes e acessórios (P1-6)
+    botVisual.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
     for _, parte in ipairs(botVisual:GetDescendants()) do
-        if parte:IsA("BasePart") then
+        if parte:IsA("BaseScript") then
+            parte:Destroy()
+        elseif parte:IsA("BasePart") then
             parte.Anchored = false
             parte.CanCollide = false
+            parte.CanTouch = false
+            parte.CanQuery = false
             parte.Massless = true
         end
     end
@@ -1203,16 +1547,37 @@ function Partida:SentarBotNoBanco(botVisual, banco)
     weld.C1 = CFrame.new(0, -offsetSentado, 0)
     weld.Parent = banco
 
-    -- 5. Atualiza o estado do Humanoid
+    -- 5. Atualiza o estado do Humanoid e desativa state machine cara (P1-3)
     humanoide.Sit = true
     humanoide:ChangeState(Enum.HumanoidStateType.Seated)
+    for _, st in ipairs(ESTADOS_BOT_DESATIVAR) do
+        pcall(function() humanoide:SetStateEnabled(st, false) end)
+    end
+    pcall(function() humanoide.EvaluateStateMachine = false end)
 
-    -- 6. Toca a animação oficial de Sentar R15 (SitAnim)
-    local animator = humanoide:FindFirstChildWhichIsA("Animator") or Instance.new("Animator", humanoide)
-    local anim = Instance.new("Animation")
-    anim.AnimationId = "http://www.roblox.com/asset/?id=2506281703"
+    -- 6. Toca a animação oficial de Sentar R15 (SitAnim) sem vazar Animation/AnimationTrack (P0-12)
+    local animator = humanoide:FindFirstChildWhichIsA("Animator")
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = humanoide
+    end
+
+    local animId = "rbxassetid://2506281703"
+    local anim = botVisual:FindFirstChild("SitAnimObj")
+    if not anim or not anim:IsA("Animation") then
+        anim = Instance.new("Animation")
+        anim.Name = "SitAnimObj"
+        anim.AnimationId = animId
+        anim.Parent = botVisual
+    end
+
+    for _, t in ipairs(animator:GetPlayingAnimationTracks()) do
+        t:Stop(0)
+        t:Destroy()
+    end
+
     local track = animator:LoadAnimation(anim)
-    track.Priority = Enum.AnimationPriority.Action4
+    track.Priority = Enum.AnimationPriority.Idle
     track.Looped = true
     track:Play()
 end
@@ -1220,6 +1585,10 @@ end
 function Partida:GerarBotVisual(nomeAssento, nomeExibicao)
     local modeloAssento = self.Modelo:WaitForChild("Cadeiras"):FindFirstChild(nomeAssento)
     if not modeloAssento then return end
+    if not BotDummyTemplate then
+        warn("[Match] BotDummyTemplate não encontrado!")
+        return
+    end
 
     local banco = modeloAssento:FindFirstChildWhichIsA("Seat") or modeloAssento
     local botVisual = BotDummyTemplate:Clone()

@@ -1,7 +1,9 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextService = game:GetService("TextService")
 local Eventos = ReplicatedStorage:WaitForChild("Events")
 local Partida = require(script.Parent.Classes:WaitForChild("Match"))
+local TokenBucket = require(script.Parent.Utils:WaitForChild("TokenBucket"))
 
 local GerenciadorMesas = {}
 local listaMesas = {}         -- Associa o Modelo 3D à Classe Partida
@@ -9,6 +11,14 @@ local mesasPorNome = {}       -- Associa o Nome do Modelo à Classe Partida
 local listaMesasOrdenada = {} -- Lista ordenada para Matchmaking e Painel de Salas
 local jogadorParaMesa = {}    -- Associa o Jogador à Partida que ele está jogando
 local ultimoUsoMatchmaking = {}
+local ultimoNomeSalaPorUserId = {}
+
+local bucketPlayCard = TokenBucket.novo(8, 6)
+local bucketTruco = TokenBucket.novo(5, 3)
+local bucketStatus = TokenBucket.novo(6, 4)
+local bucketSignal = TokenBucket.novo(1, 0.34) -- 1 sinal a cada ~3s
+local bucketRooms = TokenBucket.novo(4, 1.5)
+local COOLDOWN_NOME_SALA_SEG = 60
 
 local matchmakingEvent = nil
 local getRoomsDataFunc = nil
@@ -83,18 +93,50 @@ local function gerarCodigoSalaUnico()
     return tostring(math.random(1000, 9999))
 end
 
-local function sanitizarNomeSala(nomeBruto, nomeJogador)
+local function truncarUTF8(texto, maxCodepoints)
+    local count = 0
+    for pos in utf8.codes(texto) do
+        count += 1
+        if count > maxCodepoints then
+            return texto:sub(1, pos - 1)
+        end
+    end
+    return texto
+end
+
+local function sanitizarNomeSala(nomeBruto, jogador)
+    local nomeFallback = "Mesa de " .. (jogador.DisplayName or jogador.Name)
     if type(nomeBruto) ~= "string" then
-        return "Mesa de " .. nomeJogador
+        return nomeFallback, false
     end
     local limpo = nomeBruto:gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%c]", "")
     if limpo == "" then
-        return "Mesa de " .. nomeJogador
+        return nomeFallback, false
     end
-    if #limpo > 24 then
-        limpo = limpo:sub(1, 24)
+    if not utf8.len(limpo) then
+        return nomeFallback, false
     end
-    return limpo
+    limpo = truncarUTF8(limpo, 24)
+
+    -- Cooldown obrigatório de 60s por jogador para texto editável visível publicamente
+    local permitido, restante = TokenBucket.VerificarCooldown(ultimoNomeSalaPorUserId, jogador.UserId, COOLDOWN_NOME_SALA_SEG)
+    if not permitido then
+        return nil, true, math.ceil(restante)
+    end
+
+    local ok, resultado = pcall(function()
+        return TextService:FilterStringAsync(limpo, jogador.UserId, Enum.TextFilterContext.PublicChat)
+    end)
+    if ok and resultado then
+        local okBroadcast, filtrado = pcall(function()
+            return resultado:GetNonChatStringForBroadcastAsync()
+        end)
+        if okBroadcast and type(filtrado) == "string" and filtrado:gsub("%s+", "") ~= "" then
+            return filtrado, true, 0
+        end
+    end
+
+    return nomeFallback, true, 0
 end
 
 --[[
@@ -137,6 +179,14 @@ local function calcularPontuacaoQuickPlay(partida, filtroModo)
     local humanos = partida:ContarHumanos()
     local ocupados = partida:ContarJogadores()
 
+    local humanosLivres = 0
+    for _, j in ipairs(Players:GetPlayers()) do
+        local m = jogadorParaMesa[j]
+        if not m or (m.Estado == "WAITING" and not m.UsaBots and m:ContarHumanos() <= 1) then
+            humanosLivres += 1
+        end
+    end
+
     if not partida.UsaBots then
         local bonusCustom = partida.SalaCustom and 15 or 0
         if humanos == 3 then
@@ -144,7 +194,8 @@ local function calcularPontuacaoQuickPlay(partida, filtroModo)
         elseif humanos == 2 then
             return 800 + bonusCustom
         elseif humanos == 1 then
-            return 600 + bonusCustom
+            -- Se há outros humanos livres buscando partida, prioriza juntar em PvP; senão PvE Solo inicia rápido
+            return (humanosLivres >= 2) and (600 + bonusCustom) or 350
         else
             return 100 + bonusCustom
         end
@@ -221,6 +272,33 @@ function GerenciadorMesas.ExecutarQuickPlay(jogador, filtroModo)
     }
 end
 
+function GerenciadorMesas.SairDaMesa(jogador)
+    local mesaAtual = jogadorParaMesa[jogador]
+    if not mesaAtual then
+        return { Sucesso = false, Mensagem = "Você não está em uma mesa." }
+    end
+    mesaAtual:SolicitarSaidaMesa(jogador)
+    return { Sucesso = true, Mensagem = "Você saiu da mesa." }
+end
+
+function GerenciadorMesas.TrocarDupla(jogador)
+    local mesaAtual = jogadorParaMesa[jogador]
+    if not mesaAtual then
+        return { Sucesso = false, Mensagem = "Você não está em uma mesa." }
+    end
+    local ok, msg = mesaAtual:TrocarDupla(jogador)
+    return { Sucesso = ok, Mensagem = msg }
+end
+
+function GerenciadorMesas.CompletarComBots(jogador)
+    local mesaAtual = jogadorParaMesa[jogador]
+    if not mesaAtual then
+        return { Sucesso = false, Mensagem = "Você não está em uma mesa." }
+    end
+    local ok, msg = mesaAtual:CompletarComBots(jogador)
+    return { Sucesso = ok, Mensagem = msg }
+end
+
 --[[
     Cria uma sala PvP pública ou privada alocando uma mesa PvP vazia e sentando o anfitrião.
 ]]
@@ -250,7 +328,13 @@ function GerenciadorMesas.CriarSala(jogador, opcoes)
 
     local dados = (type(opcoes) == "table") and opcoes or {}
     local privada = dados.Privada == true
-    local nomeSala = sanitizarNomeSala(dados.NomeSala, jogador.Name)
+    local nomeSala, usouCustom, restante = sanitizarNomeSala(dados.NomeSala, jogador)
+    if not nomeSala then
+        return {
+            Sucesso = false,
+            Mensagem = string.format("Aguarde %ds para criar outra sala com nome personalizado.", restante or 60),
+        }
+    end
     local codigo = privada and gerarCodigoSalaUnico() or nil
 
     mesaLivre:ConfigurarSala(jogador, nomeSala, privada, codigo)
@@ -388,41 +472,59 @@ end
 -- [MÉTODO] Recebe as ações dos clientes e redireciona para a mesa correta
 function GerenciadorMesas.ConfigurarRede()
     Eventos.PlayCardEvent.OnServerEvent:Connect(function(jogador, cardId, escondida)
+        if not bucketPlayCard:Consumir(jogador) then return end
+        if typeof(cardId) ~= "string" or #cardId == 0 or #cardId > 24 then return end
+        if escondida ~= nil and typeof(escondida) ~= "boolean" then return end
         local partida = jogadorParaMesa[jogador]
-        if partida then partida:JogadorJogarCarta(jogador, cardId, escondida) end
+        if partida then partida:JogadorJogarCarta(jogador, cardId, escondida == true) end
     end)
 
     Eventos.TrucoEvent.OnServerEvent:Connect(function(jogador, acao, subAcao)
+        if not bucketTruco:Consumir(jogador) then return end
+        if typeof(acao) ~= "string" then return end
+        if acao ~= "Request" and acao ~= "Response" then return end
+        if subAcao ~= nil and typeof(subAcao) ~= "string" then return end
         local partida = jogadorParaMesa[jogador]
         if partida then partida:ProcessarAcaoTruco(jogador, acao, subAcao) end
     end)
 
     Eventos.GameStatusEvent.OnServerEvent:Connect(function(jogador, acao, valor)
+        if not bucketStatus:Consumir(jogador) then return end
+        if typeof(acao) ~= "string" then return end
         local partida = jogadorParaMesa[jogador]
-        if partida then
-            if acao == "CutAction" then
-                partida:JogadorCortarBaralho(jogador, valor)
-            elseif acao == "HandOfElevenDecision" then
-                partida:JogadorDecidirMaoDeOnze(jogador, valor)
-            end
+        if not partida then return end
+        if acao == "CutAction" then
+            if typeof(valor) ~= "number" or valor ~= valor or math.abs(valor) == math.huge then return end
+            if valor ~= math.floor(valor) or valor < 1 or valor > 3 then return end
+            partida:JogadorCortarBaralho(jogador, valor)
+        elseif acao == "HandOfElevenDecision" then
+            if valor ~= "JOGAR" and valor ~= "CORRER" then return end
+            partida:JogadorDecidirMaoDeOnze(jogador, valor)
         end
     end)
 
     Eventos.SignalEvent.OnServerEvent:Connect(function(jogador, tipoSinal)
+        if tipoSinal ~= "Sinal_Mao" and tipoSinal ~= "Sinal_Olhar" then return end
         local partida = jogadorParaMesa[jogador]
-        if partida then partida:TransmitirSinal(jogador, tipoSinal) end
+        if not partida or not partida:EstaEmPartidaAtiva() then return end
+        if not bucketSignal:Consumir(jogador) then return end
+        partida:TransmitirSinal(jogador, tipoSinal)
     end)
 
     -- Matchmaking, Quick Play e Salas Públicas/Privadas (UC-15)
     if getRoomsDataFunc then
-        getRoomsDataFunc.OnServerInvoke = function()
+        getRoomsDataFunc.OnServerInvoke = function(jogador)
+            if not bucketRooms:Consumir(jogador) then
+                return {}
+            end
             return GerenciadorMesas.ObterListaSalas()
         end
     end
 
     if matchmakingEvent then
         matchmakingEvent.OnServerEvent:Connect(function(jogador, acao, arg1, arg2)
-            local agora = tick()
+            if typeof(acao) ~= "string" then return end
+            local agora = os.clock()
             if ultimoUsoMatchmaking[jogador] and (agora - ultimoUsoMatchmaking[jogador]) < 0.4 then
                 return
             end
@@ -437,6 +539,12 @@ function GerenciadorMesas.ConfigurarRede()
                 resultado = GerenciadorMesas.EntrarPorCodigo(jogador, arg1)
             elseif acao == "CriarSala" then
                 resultado = GerenciadorMesas.CriarSala(jogador, arg1)
+            elseif acao == "SairMesa" then
+                resultado = GerenciadorMesas.SairDaMesa(jogador)
+            elseif acao == "TrocarDupla" then
+                resultado = GerenciadorMesas.TrocarDupla(jogador)
+            elseif acao == "CompletarComBots" then
+                resultado = GerenciadorMesas.CompletarComBots(jogador)
             end
 
             if resultado then

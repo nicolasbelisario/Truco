@@ -2,16 +2,18 @@
     GuideAvatar.luau
     Renderiza a personagem guia da barraca do tutorial (Workspace.Tutorial.copinhodecocacola)
     em um ViewportFrame 3D estilizado (com fallback de thumbnail caso o modelo ainda não tenha feito streaming).
+    Estilo pontudo, claro e handmade (sem UICorner).
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
 
 local GuideAvatar = {}
 
-local ACENTO = Color3.fromRGB(240, 160, 40)
-local BG_RETRATO = Color3.fromRGB(26, 28, 40)
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 local thumbnailFallbackCache = nil
 local buscandoThumbnail = false
@@ -21,8 +23,8 @@ local function obterThumbnailFallbackAsync()
         return thumbnailFallbackCache
     end
     if buscandoThumbnail then
-        local inicio = tick()
-        while buscandoThumbnail and (tick() - inicio) < 4 do
+        local inicio = os.clock()
+        while buscandoThumbnail and (os.clock() - inicio) < 4 do
             task.wait(0.1)
         end
         return thumbnailFallbackCache
@@ -126,9 +128,9 @@ local function limparCloneParaViewport(modeloClone)
 end
 
 --[[
-    Cria um retrato 3D da guia copinhodecocacola dentro de `pai`.
+    Cria um retrato 3D pontudo e claro da guia copinhodecocacola dentro de `pai`.
     @param pai Instance: GuiObject pai.
-    @param opcoes table?: { Name, Size, Position, AnchorPoint, ZIndex, CornerRadius, MostrarTag }
+    @param opcoes table?: { Name, Size, Position, AnchorPoint, ZIndex, MostrarTag }
     @return table: controlador { Container, Viewport, PulsarFala(), Destruir() }
 ]]
 function GuideAvatar.CriarRetrato(pai, opcoes)
@@ -140,25 +142,22 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
     container.Size = cfg.Size or UDim2.new(0, 96, 0, 108)
     container.Position = cfg.Position or UDim2.new(0, 0, 0, 0)
     container.AnchorPoint = cfg.AnchorPoint or Vector2.new(0, 0)
-    container.BackgroundColor3 = BG_RETRATO
+    container.BackgroundColor3 = C.BlueSoft
+    container.BackgroundTransparency = 0.08
     container.BorderSizePixel = 0
     container.ClipsDescendants = true
     container.ZIndex = zBase
     container.Parent = pai
-    Instance.new("UICorner", container).CornerRadius = cfg.CornerRadius or UDim.new(0, 14)
 
     local gradFundo = Instance.new("UIGradient", container)
     gradFundo.Rotation = 90
     gradFundo.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 46, 78)),
-        ColorSequenceKeypoint.new(0.6, Color3.fromRGB(28, 28, 42)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 18, 28)),
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(192, 230, 255)),
+        ColorSequenceKeypoint.new(0.65, Color3.fromRGB(238, 246, 252)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(252, 244, 218)),
     })
 
-    local stroke = Instance.new("UIStroke", container)
-    stroke.Thickness = 2
-    stroke.Color = ACENTO
-    stroke.Transparency = 0.12
+    UITheme.AddBorder(container, 2.5, C.Border, 0)
 
     -- Imagem de fallback (exibida apenas enquanto/se o modelo 3D não estiver pronto)
     local fallbackImg = Instance.new("ImageLabel")
@@ -177,8 +176,8 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
     viewport.Size = UDim2.new(1, 0, 1, 0)
     viewport.Position = UDim2.new(0, 0, 0, 0)
     viewport.BackgroundTransparency = 1
-    viewport.Ambient = Color3.fromRGB(225, 225, 236)
-    viewport.LightColor = Color3.fromRGB(255, 250, 238)
+    viewport.Ambient = Color3.fromRGB(235, 235, 240)
+    viewport.LightColor = Color3.fromRGB(255, 252, 242)
     viewport.LightDirection = Vector3.new(-0.8, -1, -1.2)
     viewport.ZIndex = zBase + 2
     viewport.Parent = container
@@ -194,21 +193,30 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
     if cfg.MostrarTag then
         local tag = Instance.new("TextLabel")
         tag.Name = "TagGuia"
-        tag.Size = UDim2.new(1, -8, 0, 18)
-        tag.Position = UDim2.new(0.5, 0, 1, -4)
-        tag.AnchorPoint = Vector2.new(0.5, 1)
-        tag.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
-        tag.BackgroundTransparency = 0.18
+        tag.Size = UDim2.new(1, 0, 0, 20)
+        tag.Position = UDim2.new(0, 0, 1, 0)
+        tag.AnchorPoint = Vector2.new(0, 1)
+        tag.BackgroundColor3 = C.Gold
+        tag.BackgroundTransparency = 0.04
+        tag.BorderSizePixel = 0
         tag.Text = "GUIA"
-        tag.TextColor3 = ACENTO
-        tag.Font = Enum.Font.GothamBlack
-        tag.TextSize = 10
+        tag.TextColor3 = C.Ink
+        tag.Font = F.Title
+        tag.TextSize = 11
         tag.ZIndex = zBase + 4
         tag.Parent = container
-        Instance.new("UICorner", tag).CornerRadius = UDim.new(1, 0)
+
+        local divTag = Instance.new("Frame")
+        divTag.Size = UDim2.new(1, 0, 0, 2)
+        divTag.Position = UDim2.new(0, 0, 0, 0)
+        divTag.BackgroundColor3 = C.Border
+        divTag.BorderSizePixel = 0
+        divTag.ZIndex = zBase + 5
+        divTag.Parent = tag
     end
 
     local destruido = false
+    local ativo = false
     local modelo3DCarregado = false
     local tentandoCarregar = false
     local connRender = nil
@@ -217,13 +225,37 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
     local baseLookVec = nil
     local baseRightVec = nil
     local pulsoFalaAte = 0
+    local tempoAcumulado = 0
+    local atualizarCameraFn = nil
 
-    local function desconectar()
-        destruido = true
+    local function pausarLoopRender()
         if connRender then
             connRender:Disconnect()
             connRender = nil
         end
+    end
+
+    local function iniciarLoopRender()
+        if destruido or not ativo or not modelo3DCarregado or not atualizarCameraFn then return end
+        if connRender then return end
+        connRender = RunService.PreRender:Connect(function(dt)
+            if destruido or not viewport.Parent then
+                pausarLoopRender()
+                return
+            end
+            if not ativo or not viewport.Visible or not container.Visible then
+                pausarLoopRender()
+                return
+            end
+            tempoAcumulado += dt
+            atualizarCameraFn(tempoAcumulado)
+        end)
+    end
+
+    local function desconectar()
+        destruido = true
+        ativo = false
+        pausarLoopRender()
         if connVisivel then
             connVisivel:Disconnect()
             connVisivel = nil
@@ -276,7 +308,7 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
             local lookOffsetY = cfg.LookOffsetY or 0.04
 
             local function atualizarCamera(t)
-                local falando = (tick() < pulsoFalaAte)
+                local falando = (os.clock() < pulsoFalaAte)
                 local amp = falando and 0.08 or 0.03
                 local freq = falando and 9.5 or 1.8
                 local bobY = math.sin(t * freq) * amp
@@ -290,19 +322,9 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
                 camera.CFrame = CFrame.lookAt(camPos, targetPos)
             end
 
+            atualizarCameraFn = atualizarCamera
             atualizarCamera(0)
-
-            local tempo = 0
-            if connRender then connRender:Disconnect() end
-            connRender = RunService.RenderStepped:Connect(function(dt)
-                if destruido or not viewport.Parent then
-                    desconectar()
-                    return
-                end
-                if not viewport.Visible or not container.Visible then return end
-                tempo += dt
-                atualizarCamera(tempo)
-            end)
+            iniciarLoopRender()
         end)
     end
 
@@ -315,11 +337,16 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
         end
     end)
 
-    -- Carrega o modelo 3D real da barraca (e re-tenta se ficar visível antes de ter replicado)
-    tentarCarregarModelo3D()
+    -- Carrega o modelo 3D apenas quando ativado ou visível (evita 4 loops RenderStepped em 60 FPS no boot)
     connVisivel = container:GetPropertyChangedSignal("Visible"):Connect(function()
-        if container.Visible and not modelo3DCarregado then
-            tentarCarregarModelo3D()
+        if container.Visible and ativo then
+            if not modelo3DCarregado then
+                tentarCarregarModelo3D()
+            else
+                iniciarLoopRender()
+            end
+        elseif not container.Visible then
+            pausarLoopRender()
         end
     end)
 
@@ -328,12 +355,24 @@ function GuideAvatar.CriarRetrato(pai, opcoes)
         Viewport = viewport,
     }
 
+    function controlador:DefinirAtivo(novoAtivo)
+        if destruido then return end
+        ativo = (novoAtivo == true)
+        if ativo then
+            if not modelo3DCarregado then
+                tentarCarregarModelo3D()
+            else
+                iniciarLoopRender()
+            end
+        else
+            pausarLoopRender()
+        end
+    end
+
     function controlador:PulsarFala()
         if destruido or not container.Parent then return end
-        if not modelo3DCarregado then
-            tentarCarregarModelo3D()
-        end
-        pulsoFalaAte = tick() + 0.65
+        controlador:DefinirAtivo(true)
+        pulsoFalaAte = os.clock() + 0.65
         local scale = container:FindFirstChildOfClass("UIScale")
         if not scale then
             scale = Instance.new("UIScale")

@@ -87,9 +87,10 @@
 | **RN-09** | Os termos **"aposta"**, **"gambling"**, **"bet"** e **"stake"** são **proibidos** em textos visíveis ao jogador, configs e código (variáveis/comentários). | Validado por `validate_configs.py` |
 | **RN-35** | O estado canônico da partida deve ser mantido **exclusivamente no servidor**. | `Match.luau`, `RoundManager.luau`, `TrucoHandler.luau` |
 | **RN-36** | Validação anti-cheat: o servidor verifica se é o turno do jogador e se a carta jogada pertence à sua mão em `MaosJogadores` antes de aceitar. | `RoundManager:JogarCarta()` |
-| **RN-37** | O `DataManager` persiste no DataStore `TrucoData_v1` o perfil: `Pontos`, `Vitorias`, `Derrotas`, `PartidasJogadas`, `RobuxGasto`, `SkinsCompradas`, `SkinEquipada` e `TutorialVisto`. | `DataManager.luau` |
-| **RN-38** | O `LeaderboardManager` sincroniza 3 `OrderedDataStore` globais (`Vitorias`, `Pontos`, `Robux`) via `OnStatChanged` e atualiza o quadro físico `Workspace.LeaderboardBoard`. | `LeaderboardManager.luau`, `LeaderboardUI.luau` |
-| **RN-39** | Ações administrativas (`AdminActionEvent`) exigem validação de `UserId` fixo no servidor. | `AdminManager.luau` |
+| **RN-37** | O `DataManager` persiste no DataStore `TrucoData_v1` o perfil: `Pontos`, `Vitorias`, `Derrotas`, `PartidasJogadas`, `RobuxGasto`, `SkinsCompradas`, `SkinEquipada`, `TutorialVisto`, `RecibosProcessados`, `Audio` e campos aditivos de retenção (`TutorialRecompensado`, `SequenciaLogin`, `UltimoDiaLoginUTC`, `SequenciaVitorias`, `MelhorSequenciaVitorias`, `MissoesDiaUTC`, `MissoesDiarias`), preservando 100% dos registros legados. | `DataManager.luau`, `ProgressionManager.luau` |
+| **RN-38** | O `LeaderboardManager` sincroniza 3 `OrderedDataStore` globais (`Vitorias`, `Pontos`, `Robux`) com coalescência debounced e atualiza o quadro físico `Workspace.LeaderboardBoard`. | `LeaderboardManager.luau`, `LeaderboardUI.luau` |
+| **RN-39** | Ações administrativas (`AdminActionEvent`) exigem validação de `UserId` fixo (`164867918`) e limites inteiros `[1, 100000]`, sem disparar ODS ou Analytics. | `AdminManager.luau` |
+| **RN-40** | Telemetria `AnalyticsService` (Onboarding 8 passos, funis `MatchFlow`/`ShopCheckout`, Economia Source/Sink e Custom Events) é emitida exclusivamente pelo servidor; `PolicyService` e `ConfigService` governam conformidade e parâmetros live. | `AnalyticsManager.luau`, `PolicyManager.luau`, `LiveConfigManager.luau` |
 
 ---
 

@@ -1,5 +1,6 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local BotConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("BotConfig"))
+local BotBrain = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Utils"):WaitForChild("BotBrain"))
 
 local Bot = {}
 Bot.__index = Bot
@@ -12,6 +13,7 @@ function Bot.novo(nome, nomeAssento, instanciaPartida, dificuldade, temporario)
     self.Partida = instanciaPartida -- Referência à mesa/partida atual
     self.Dificuldade = dificuldade or BotConfig.DificuldadeAtiva
     self.Mao = {} -- Cartas do bot
+    self.ViraAtual = nil
     self.EBot = true -- Identificador para o sistema saber que não é humano
     self.Temporario = temporario == true -- Bot substituto (drop-in anti-abandono)
     self.Character = nil -- Bots não têm avatar físico complexo no servidor
@@ -23,11 +25,10 @@ function Bot:EstaAtivoNaPartida()
     return self.Partida ~= nil and self.Partida.Assentos[self.NomeAssento] == self
 end
 
-
 -- [MÉTODO] Salva as cartas que o Bot recebeu na rodada
 function Bot:ReceberMao(cartas, vira)
-    self.Mao = cartas
-    -- Aqui você poderia adicionar lógica pro bot analisar se a mão é forte ou fraca
+    self.Mao = cartas or {}
+    self.ViraAtual = vira
 end
 
 -- [MÉTODO] Faz o bot cortar o baralho automaticamente quando for a vez dele
@@ -37,43 +38,69 @@ function Bot:CortarAutomatico()
     end
 end
 
--- [MÉTODO] Lógica principal de turno: O bot pensa e joga uma carta
-function Bot:JogarTurno(numeroQueda, vira, cartasNaMesa, valorMao, valorTruco)
+-- [MÉTODO] Lógica principal de turno: O bot avalia a mesa e joga uma carta (ou pede Truco)
+function Bot:JogarTurno(numeroQueda, vira, cartasNaMesa, valorMao, valorTruco, turnoToken)
     local cfgDificuldade = BotConfig.Dificuldades[self.Dificuldade] or BotConfig.Dificuldades.Normal
     local tempoMin = BotConfig.TempoPensamento.MinSegundos
     local tempoMax = BotConfig.TempoPensamento.MaxSegundos
 
-    -- Simula um tempo de "pensamento"
     local idPartidaCaptura = self.Partida and self.Partida.IDPartida
+    local idRodadaCaptura = self.Partida and self.Partida.RoundManager and self.Partida.RoundManager.IDRodada
+    self.ViraAtual = vira or self.ViraAtual
+
     task.delay(tempoMin + math.random() * (tempoMax - tempoMin), function()
         if not self:EstaAtivoNaPartida() then return end
         if self.Partida.IDPartida ~= idPartidaCaptura or self.Partida.Estado ~= "PLAYING" then return end
+        if self.Partida.RoundManager then
+            if self.Partida.RoundManager.IDRodada ~= idRodadaCaptura then return end
+            if turnoToken and self.Partida.RoundManager.TurnoToken ~= turnoToken then return end
+            if self.Partida.RoundManager.AvaliandoQueda then return end
+        end
         if self.Partida.TrucoHandler and self.Partida.TrucoHandler.Estado.AguardandoResposta then return end
         if #self.Mao == 0 then return end
-        
-        -- 1. Chance de pedir Truco (Blefe ou mão boa)
-        if valorMao == 1 and math.random() < cfgDificuldade.ChanceTrucoMaoBase then
-            self.Partida:ProcessarAcaoTruco(self, "Request")
-            return
+
+        local equipeBot = self.Partida:ObterEquipe(self)
+        local historico = self.Partida.RoundManager and self.Partida.RoundManager.HistoricoQuedas or {}
+        local th = self.Partida.TrucoHandler
+        local podeTruco = th and th.TrucoAtivo and (th.Estado.EquipePediu ~= equipeBot) and (valorMao < 12)
+
+        -- 1. Decisão tática de pedir Truco/Seis/Nove
+        if podeTruco and BotBrain.DecidirPedirTruco({
+            Mao = self.Mao,
+            Vira = self.ViraAtual,
+            HistoricoQuedas = historico,
+            EquipeBot = equipeBot,
+            ValorMao = valorMao,
+            PodePedirTruco = podeTruco,
+            Dificuldade = self.Dificuldade,
+            ChanceTrucoMaoBase = cfgDificuldade.ChanceTrucoMaoBase,
+        }) then
+            local aceitoPedido = self.Partida:ProcessarAcaoTruco(self, "Request")
+            if aceitoPedido then
+                return
+            end
         end
-        
-        -- 2. Escolher a Carta
-        local indexAleatorio = math.random(1, #self.Mao)
-        local cartaEscolhida = self.Mao[indexAleatorio]
-        
-        -- 3. Decidir se joga Coberta (Escondida)
-        local esconderCarta = false
-        if numeroQueda > 1 and math.random() < cfgDificuldade.ChanceEsconderCarta then
-            esconderCarta = true
+
+        -- 2. Escolha tática da carta (sem matar parceiro nem desperdiçar manilha à toa)
+        local cartaEscolhida, esconderCarta = BotBrain.EscolherJogada({
+            Mao = self.Mao,
+            Vira = self.ViraAtual,
+            CartasNaMesa = cartasNaMesa or (self.Partida.RoundManager and self.Partida.RoundManager.CartasNaMesa) or {},
+            HistoricoQuedas = historico,
+            NumRodada = numeroQueda or 1,
+            EquipeBot = equipeBot,
+            Dificuldade = self.Dificuldade,
+            ChanceEsconder = cfgDificuldade.ChanceEsconderCarta,
+        })
+
+        if cartaEscolhida then
+            self.Partida:JogadorJogarCarta(self, cartaEscolhida.idUnico, esconderCarta == true)
         end
-        
-        -- Joga a carta na mesa
-        self.Partida:JogadorJogarCarta(self, cartaEscolhida.idUnico, esconderCarta)
     end)
 end
 
--- [MÉTODO] Decide se aceita ou foge quando alguém pede Truco
-function Bot:DecidirTruco(valorProposto, valorAtual)
+-- [MÉTODO] Decide se aceita, aumenta ou foge quando alguém pede Truco
+function Bot:DecidirTruco(valorProposto, valorAtual, idDesafioEsperado)
     local cfgDificuldade = BotConfig.Dificuldades[self.Dificuldade] or BotConfig.Dificuldades.Normal
     local tempoMin = BotConfig.TempoRespostaTruco.MinSegundos
     local tempoMax = BotConfig.TempoRespostaTruco.MaxSegundos
@@ -82,13 +109,22 @@ function Bot:DecidirTruco(valorProposto, valorAtual)
     task.delay(tempoMin + math.random() * (tempoMax - tempoMin), function()
         if not self:EstaAtivoNaPartida() then return end
         if self.Partida.IDPartida ~= idPartidaCaptura then return end
-        if not (self.Partida.TrucoHandler and self.Partida.TrucoHandler.Estado.AguardandoResposta) then return end
-        local chance = math.random()
-        if chance < cfgDificuldade.ChanceAceitarTruco then
-            self.Partida:ProcessarAcaoTruco(self, "Response", "Aceitar")
-        else
-            self.Partida:ProcessarAcaoTruco(self, "Response", "Correr")
-        end
+        local th = self.Partida.TrucoHandler
+        if not (th and th.Estado.AguardandoResposta) then return end
+        if idDesafioEsperado and th.Estado.IDDesafio ~= idDesafioEsperado then return end
+
+        local equipeBot = self.Partida:ObterEquipe(self)
+        local historico = self.Partida.RoundManager and self.Partida.RoundManager.HistoricoQuedas or {}
+        local decisao = BotBrain.DecidirRespostaTruco({
+            Mao = self.Mao,
+            Vira = self.ViraAtual,
+            HistoricoQuedas = historico,
+            EquipeBot = equipeBot,
+            ValorProposto = valorProposto,
+            ValorAtual = valorAtual,
+            ChanceAceitarTruco = cfgDificuldade.ChanceAceitarTruco,
+        })
+        self.Partida:ProcessarAcaoTruco(self, "Response", decisao)
     end)
 end
 
@@ -96,26 +132,8 @@ end
 function Bot:DecidirMaoDeOnze(maoParceiro)
     if not self:EstaAtivoNaPartida() then return end
     local cfgDificuldade = BotConfig.Dificuldades[self.Dificuldade] or BotConfig.Dificuldades.Normal
-    local minForca = cfgDificuldade.MinManilhaStrengthMaoDeOnze
-
-    local todasAsCartas = {}
-    for _, c in ipairs(self.Mao or {}) do table.insert(todasAsCartas, c) end
-    for _, c in ipairs(maoParceiro or {}) do table.insert(todasAsCartas, c) end
-
-    local temManilhaForte = false
-    for _, carta in ipairs(todasAsCartas) do
-        if carta.ManilhaStrength and carta.ManilhaStrength >= minForca then
-            temManilhaForte = true
-            break
-        end
-    end
-    
-    if temManilhaForte then
-        self.Partida:JogadorDecidirMaoDeOnze(self, "JOGAR")
-    else
-        self.Partida:JogadorDecidirMaoDeOnze(self, "CORRER")
-    end
+    local decisao = BotBrain.DecidirMaoDeOnze(self.Mao, maoParceiro, self.ViraAtual, cfgDificuldade)
+    self.Partida:JogadorDecidirMaoDeOnze(self, decisao)
 end
-
 
 return Bot

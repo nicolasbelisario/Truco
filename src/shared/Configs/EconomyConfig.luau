@@ -1,3 +1,4 @@
+--!strict
 --[[
     EconomyConfig.luau
     Fonte Única da Verdade para Economia, Loja e Recompensas.
@@ -27,6 +28,12 @@ local EconomyConfig = {
             Nome = "Baralho Clássico",
             Preco = 0,
             Desc = "O bom e velho Truco raiz.",
+        },
+        {
+            Id = "Praca",
+            Nome = "Baralho da Praça",
+            Preco = 80,
+            Desc = "Clássico tom sépia das mesas da praça.",
         },
         {
             Id = "Rosa",
@@ -61,7 +68,7 @@ local EconomyConfig = {
         },
         {
             Nome = "500 Pontos",
-            Desc = "Fique rico rapidamente!",
+            Desc = "Desbloqueie baralhos e estilos exclusivos mais rápido!",
             PrecoRobux = "40",
             IdProduto = 3554291580,
             EhGamepass = false,
@@ -112,5 +119,17 @@ end
 EconomyConfig.ProdutosPontosMap = tabelaProdutosPontos
 EconomyConfig.DoacoesMap = tabelaDoacoes
 EconomyConfig.ProdutosPrecoRobuxMap = tabelaPrecoRobux
+
+local function congelarTabela(t: any)
+    for _, v in pairs(t) do
+        if type(v) == "table" and not table.isfrozen(v) then
+            congelarTabela(v)
+        end
+    end
+    if not table.isfrozen(t) then
+        table.freeze(t)
+    end
+end
+congelarTabela(EconomyConfig)
 
 return EconomyConfig

@@ -1,16 +1,19 @@
-local GameConfig = require(game.ReplicatedStorage.Shared.GameConfig)
-local CardSettings = require(game.ReplicatedStorage.Shared.CardSettings)
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("GameConfig"))
+local CardSettings = require(Shared:WaitForChild("CardSettings"))
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
 
 local ScoreUI = {}
 
-local COR_NOS      = Color3.fromRGB(39, 174, 96)
-local COR_ELES     = Color3.fromRGB(210, 55, 55)
-local COR_CANGA    = Color3.fromRGB(240, 195, 35)
-local COR_PENDENTE = Color3.fromRGB(68, 72, 85)
-local COR_OURO     = Color3.fromRGB(255, 215, 60)
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
-local COR_BORDA_ATIVA    = Color3.fromRGB(235, 240, 250)
-local COR_BORDA_PENDENTE = Color3.fromRGB(95, 100, 115)
+local COR_NOS      = C.Green
+local COR_ELES     = C.Red
+local COR_CANGA    = C.Gold
+local COR_PENDENTE = C.PaperSoft
 
 -- Referências internas (injetadas pelo UIManager)
 local textoCronometro, textoPlacarJogo, textoValorRodada, textoEstatisticas
@@ -18,19 +21,39 @@ local painelEstatisticas, painelVira, containerInfoScore
 local marcadoresQuedas = {}
 local viraAtual = nil
 local imgViraAtual = nil
+local tweensPunch = {}
+
+local function aplicarPunchScale(alvo, escalaPico)
+    if not alvo then return end
+    local uiScale = alvo:FindFirstChild("ScorePunchScale")
+    if not uiScale then
+        uiScale = Instance.new("UIScale")
+        uiScale.Name = "ScorePunchScale"
+        uiScale.Scale = 1
+        uiScale.Parent = alvo
+    end
+    if tweensPunch[alvo] then
+        tweensPunch[alvo]:Cancel()
+        tweensPunch[alvo] = nil
+    end
+    uiScale.Scale = escalaPico or 1.16
+    local tw = TweenService:Create(uiScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+    tweensPunch[alvo] = tw
+    tw:Play()
+end
 
 local function corParaResultado(resultado)
     if resultado == "NOS" then
-        return COR_NOS, COR_BORDA_ATIVA
+        return COR_NOS, C.Border, 0
     elseif resultado == "ELES" then
-        return COR_ELES, COR_BORDA_ATIVA
+        return COR_ELES, C.Border, 0
     elseif resultado == "CANGA" then
-        return COR_CANGA, COR_BORDA_ATIVA
+        return COR_CANGA, C.Border, 0
     end
-    return COR_PENDENTE, COR_BORDA_PENDENTE
+    return COR_PENDENTE, C.BorderSoft, 0.1
 end
 
-local function atualizarCirculosQuedas(nossasQuedas, quedasInimigo, historicoQuedas)
+local function atualizarMarcadoresQuedas(nossasQuedas, quedasInimigo, historicoQuedas)
     if #marcadoresQuedas == 0 then return end
 
     local lista = {}
@@ -54,13 +77,13 @@ local function atualizarCirculosQuedas(nossasQuedas, quedasInimigo, historicoQue
         end
     end
 
-    for i, circulo in ipairs(marcadoresQuedas) do
-        local corFundo, corBorda = corParaResultado(lista[i])
-        circulo.BackgroundColor3 = corFundo
-        local borda = circulo:FindFirstChildOfClass("UIStroke")
+    for i, marcador in ipairs(marcadoresQuedas) do
+        local corFundo, corBorda, transBorda = corParaResultado(lista[i])
+        marcador.BackgroundColor3 = corFundo
+        local borda = marcador:FindFirstChildOfClass("UIStroke")
         if borda then
             borda.Color = corBorda
-            borda.Transparency = lista[i] and 0.15 or 0.55
+            borda.Transparency = transBorda
         end
     end
 end
@@ -75,13 +98,13 @@ function ScoreUI.Inicializar(refs)
     painelVira         = refs.painelVira
     containerInfoScore = refs.containerInfoScore
     marcadoresQuedas   = refs.marcadoresQuedas or {}
-    atualizarCirculosQuedas(0, 0, nil)
+    atualizarMarcadoresQuedas(0, 0, nil)
 end
 
 function ScoreUI.DefinirVira(val, naipe, nomeSkin, estaSentado)
     if not painelVira then return end
     for _, filho in ipairs(painelVira:GetChildren()) do
-        if not filho:IsA("UICorner") and not filho:IsA("UIStroke") then
+        if not filho:IsA("UIStroke") and not filho:IsA("UIGradient") then
             filho:Destroy()
         end
     end
@@ -95,29 +118,48 @@ function ScoreUI.DefinirVira(val, naipe, nomeSkin, estaSentado)
         painelVira.Visible = estaSentado
     end
 
+    -- Faixa de cabeçalho pontuda no topo do card da Vira
+    local faixaTopo = Instance.new("Frame")
+    faixaTopo.Name = "FaixaVira"
+    faixaTopo.Size = UDim2.new(1, 0, 0.16, 0)
+    faixaTopo.Position = UDim2.new(0, 0, 0, 0)
+    faixaTopo.BackgroundColor3 = C.Gold
+    faixaTopo.BackgroundTransparency = 0.06
+    faixaTopo.BorderSizePixel = 0
+    faixaTopo.Parent = painelVira
+
+    local divTopo = Instance.new("Frame")
+    divTopo.Size = UDim2.new(1, 0, 0, 2)
+    divTopo.Position = UDim2.new(0, 0, 1, 0)
+    divTopo.AnchorPoint = Vector2.new(0, 1)
+    divTopo.BackgroundColor3 = C.Border
+    divTopo.BorderSizePixel = 0
+    divTopo.Parent = faixaTopo
+
     local tituloLbl = Instance.new("TextLabel")
     tituloLbl.Name = "TituloVira"
     tituloLbl.Text = "VIRA"
-    tituloLbl.Size = UDim2.new(1, 0, 0.13, 0)
-    tituloLbl.Position = UDim2.new(0, 0, 0.02, 0)
+    tituloLbl.Size = UDim2.new(1, 0, 1, -2)
+    tituloLbl.Position = UDim2.new(0, 0, 0, 0)
     tituloLbl.BackgroundTransparency = 1
-    tituloLbl.TextColor3 = COR_OURO
-    tituloLbl.Font = Enum.Font.GothamBlack
+    tituloLbl.TextColor3 = C.Ink
+    tituloLbl.Font = F.Title
     tituloLbl.TextScaled = true
-    tituloLbl.Parent = painelVira
+    tituloLbl.Parent = faixaTopo
     local limTitulo = Instance.new("UITextSizeConstraint", tituloLbl)
     limTitulo.MaxTextSize = 15
 
     local imgVira = Instance.new("ImageLabel")
     imgVira.Name = "ImgVira"
-    imgVira.Size = UDim2.new(0.70, 0, 0.49, 0)
-    imgVira.Position = UDim2.new(0.5, 0, 0.41, 0)
+    imgVira.Size = UDim2.new(0.68, 0, 0.46, 0)
+    imgVira.Position = UDim2.new(0.5, 0, 0.43, 0)
     imgVira.AnchorPoint = Vector2.new(0.5, 0.5)
     imgVira.BackgroundTransparency = 1
+    imgVira.BorderSizePixel = 0
     imgVira.Parent = painelVira
     local ratio = Instance.new("UIAspectRatioConstraint", imgVira)
     ratio.AspectRatio = 93 / 133
-    Instance.new("UICorner", imgVira).CornerRadius = UDim.new(0, 6)
+    UITheme.AddBorder(imgVira, 1.5, C.Border, 0.15)
     imgViraAtual = imgVira
 
     CardSettings.AplicarSkinCarta(imgVira, val, naipe, false, skin)
@@ -126,32 +168,27 @@ function ScoreUI.DefinirVira(val, naipe, nomeSkin, estaSentado)
     textoCarta.Name = "TextoCartaVira"
     textoCarta.Text = tostring(val) .. " " .. tostring(simboloNaipe)
     textoCarta.Size = UDim2.new(1, -8, 0.11, 0)
-    textoCarta.Position = UDim2.new(0.5, 0, 0.72, 0)
+    textoCarta.Position = UDim2.new(0.5, 0, 0.73, 0)
     textoCarta.AnchorPoint = Vector2.new(0.5, 0.5)
     textoCarta.BackgroundTransparency = 1
-    textoCarta.TextColor3 = Color3.fromRGB(220, 224, 235)
-    textoCarta.Font = Enum.Font.GothamBold
+    textoCarta.TextColor3 = C.Ink
+    textoCarta.Font = F.Compact
     textoCarta.TextScaled = true
     textoCarta.Parent = painelVira
     local constraintCarta = Instance.new("UITextSizeConstraint", textoCarta)
-    constraintCarta.MaxTextSize = 13
+    constraintCarta.MaxTextSize = 12
 
-    -- Indicador claro da Manilha da Mão logo abaixo da Vira (Issue #8)
+    -- Indicador claro da Manilha da Mão logo abaixo da Vira (bordas pontudas)
     local badgeManilha = Instance.new("Frame")
     badgeManilha.Name = "BadgeManilha"
-    badgeManilha.Size = UDim2.new(1, -10, 0.19, 0)
-    badgeManilha.Position = UDim2.new(0.5, 0, 0.885, 0)
+    badgeManilha.Size = UDim2.new(1, -10, 0.18, 0)
+    badgeManilha.Position = UDim2.new(0.5, 0, 0.89, 0)
     badgeManilha.AnchorPoint = Vector2.new(0.5, 0.5)
-    badgeManilha.BackgroundColor3 = Color3.fromRGB(48, 36, 10)
-    badgeManilha.BackgroundTransparency = 0.08
+    badgeManilha.BackgroundColor3 = C.Gold
+    badgeManilha.BackgroundTransparency = 0.06
     badgeManilha.BorderSizePixel = 0
     badgeManilha.Parent = painelVira
-    Instance.new("UICorner", badgeManilha).CornerRadius = UDim.new(0, 7)
-
-    local strokeManilha = Instance.new("UIStroke", badgeManilha)
-    strokeManilha.Color = COR_OURO
-    strokeManilha.Thickness = 1.4
-    strokeManilha.Transparency = 0.15
+    UITheme.AddBorder(badgeManilha, 2, C.Border, 0)
 
     local padBadge = Instance.new("UIPadding", badgeManilha)
     padBadge.PaddingLeft = UDim.new(0, 4)
@@ -163,9 +200,9 @@ function ScoreUI.DefinirVira(val, naipe, nomeSkin, estaSentado)
     lblManilha.Name = "TextoManilha"
     lblManilha.Size = UDim2.new(1, 0, 1, 0)
     lblManilha.BackgroundTransparency = 1
-    lblManilha.Text = "Manilha: " .. tostring(valorManilha or "?")
-    lblManilha.TextColor3 = Color3.fromRGB(255, 228, 100)
-    lblManilha.Font = Enum.Font.GothamBlack
+    lblManilha.Text = "MANILHA: " .. tostring(valorManilha or "?")
+    lblManilha.TextColor3 = C.Ink
+    lblManilha.Font = F.Title
     lblManilha.TextScaled = true
     lblManilha.Parent = badgeManilha
     local limManilha = Instance.new("UITextSizeConstraint", lblManilha)
@@ -185,7 +222,7 @@ function ScoreUI.LimparVira()
     if painelVira then
         painelVira.Visible = false
         for _, filho in ipairs(painelVira:GetChildren()) do
-            if not filho:IsA("UICorner") and not filho:IsA("UIStroke") then
+            if not filho:IsA("UIStroke") and not filho:IsA("UIGradient") then
                 filho:Destroy()
             end
         end
@@ -214,14 +251,24 @@ end
 
 function ScoreUI.AtualizarPlacar(meu, inimigo)
     if textoPlacarJogo then
-        textoPlacarJogo.Text = "JOGO: " .. meu .. " x " .. inimigo
+        local novoTexto = "JOGO: " .. meu .. " x " .. inimigo
+        local mudou = (textoPlacarJogo.Text ~= novoTexto)
+        textoPlacarJogo.Text = novoTexto
+        if mudou and meu + inimigo > 0 then
+            aplicarPunchScale(textoPlacarJogo, 1.15)
+        end
     end
 end
 
 function ScoreUI.AtualizarValorRodada(val, estaSentado)
     if textoValorRodada then
-        textoValorRodada.Text = "VALE: " .. tostring(val)
+        local novoTexto = "VALE: " .. tostring(val)
+        local mudou = (textoValorRodada.Text ~= novoTexto)
+        textoValorRodada.Text = novoTexto
         textoValorRodada.Visible = estaSentado
+        if mudou and estaSentado and tonumber(val) and tonumber(val) >= 3 then
+            aplicarPunchScale(textoValorRodada, 1.24)
+        end
     end
 end
 
@@ -229,9 +276,9 @@ function ScoreUI.AtualizarEstatisticas(parceiro, nossasQuedas, quedasInimigo, es
     if not painelEstatisticas then return end
     painelEstatisticas.Visible = estaSentado
     if textoEstatisticas then
-        textoEstatisticas.Text = "Dupla: " .. (parceiro or "Ninguém")
+        textoEstatisticas.Text = "DUPLA: " .. (parceiro or "Ninguém")
     end
-    atualizarCirculosQuedas(nossasQuedas, quedasInimigo, historicoQuedas)
+    atualizarMarcadoresQuedas(nossasQuedas, quedasInimigo, historicoQuedas)
 end
 
 function ScoreUI.DefinirVisibilidade(visivel)

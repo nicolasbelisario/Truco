@@ -1,51 +1,78 @@
 local Players = game:GetService("Players")
-local HttpService = game:GetService("HttpService")
 
 local AvatarManager = {}
 
--- Cache para evitar chamar a API de amigos repetidamente para o mesmo jogador
+-- Cache para evitar chamar a API de amigos e descrições repetidamente
 local friendsCache = {}
+local descriptionsCache = {}
 local CACHE_EXPIRATION = 300 -- 5 minutos
+local MAX_PAGINAS_AMIGOS = 2
 
--- [MÉTODO INTERNO] Busca os amigos de um jogador, usando cache
+Players.PlayerRemoving:Connect(function(player)
+    friendsCache[player.UserId] = nil
+end)
+
+-- [MÉTODO INTERNO] Busca os amigos de um jogador, usando cache e proteção pcall na paginação
 local function getFriends(player)
+    if not player or not player.Parent then return nil end
     local userId = player.UserId
-    local now = tick()
+    local now = os.clock()
 
-    -- Verifica se o cache é válido
     if friendsCache[userId] and (now - friendsCache[userId].timestamp) < CACHE_EXPIRATION then
         return friendsCache[userId].data
     end
 
-    local success, friends = pcall(function()
+    local success, pages = pcall(function()
         return Players:GetFriendsAsync(userId)
     end)
 
-    if success and friends then
+    if success and pages then
         local friendList = {}
-        local pages = friends
-        while true do
+        local paginasLidas = 0
+        while paginasLidas < MAX_PAGINAS_AMIGOS do
+            paginasLidas += 1
             for _, friend in ipairs(pages:GetCurrentPage()) do
                 if friend.Id then
                     table.insert(friendList, friend.Id)
                 end
             end
-            if pages.IsFinished then
+            if pages.IsFinished or paginasLidas >= MAX_PAGINAS_AMIGOS then
                 break
             end
-            pages:AdvanceToNextPageAsync()
+            local okNext = pcall(function()
+                pages:AdvanceToNextPageAsync()
+            end)
+            if not okNext then
+                break
+            end
         end
-        
-        -- Salva no cache
+
         friendsCache[userId] = {
             data = friendList,
-            timestamp = now
+            timestamp = now,
         }
         return friendList
     else
-        warn("AvatarManager: Falha ao buscar amigos para o jogador " .. player.Name, friends)
+        warn("AvatarManager: Falha ao buscar amigos para o jogador " .. tostring(player.Name), pages)
         return nil
     end
+end
+
+local function obterDescricaoComCache(userId)
+    local now = os.clock()
+    local cached = descriptionsCache[userId]
+    if cached and (now - cached.timestamp) < CACHE_EXPIRATION then
+        return cached.desc
+    end
+
+    local ok, desc = pcall(function()
+        return Players:GetHumanoidDescriptionFromUserIdAsync(userId)
+    end)
+    if ok and desc then
+        descriptionsCache[userId] = { desc = desc, timestamp = now }
+        return desc
+    end
+    return nil
 end
 
 -- [MÉTODO] Retorna uma lista de descrições de avatares de amigos aleatórios dos jogadores fornecidos
@@ -53,7 +80,6 @@ function AvatarManager.GetRandomFriendAvatars(players, count, excludeList)
     local allFriends = {}
     local usedFriends = excludeList or {}
 
-    -- 1. Agrega amigos de todos os jogadores humanos na mesa
     for _, player in ipairs(players) do
         local playerFriends = getFriends(player)
         if playerFriends then
@@ -67,39 +93,25 @@ function AvatarManager.GetRandomFriendAvatars(players, count, excludeList)
     end
 
     if #allFriends == 0 then
-        warn("AvatarManager: Nenhum amigo novo encontrado para os jogadores na mesa.")
         return {}, usedFriends
     end
 
-    -- 2. Embaralha a lista de amigos para pegar avatares aleatórios
     local rng = Random.new()
     for i = #allFriends, 2, -1 do
         local j = rng:NextInteger(1, i)
         allFriends[i], allFriends[j] = allFriends[j], allFriends[i]
     end
 
-    -- 3. Busca as descrições dos avatares até a quantidade desejada
     local avatars = {}
     local friendsToFetch = math.min(count, #allFriends)
-    local usedIdsForAvatars = {}
 
     for i = 1, friendsToFetch do
         local friendId = allFriends[i]
-        local success, humanoidDesc = pcall(function()
-            return Players:GetHumanoidDescriptionFromUserId(friendId)
-        end)
-
-        if success and humanoidDesc then
+        local humanoidDesc = obterDescricaoComCache(friendId)
+        if humanoidDesc then
             table.insert(avatars, humanoidDesc)
-            usedIdsForAvatars[friendId] = true -- Marca que este amigo foi escolhido
-        else
-            warn("AvatarManager: Falha ao buscar HumanoidDescription para o UserId: " .. friendId, humanoidDesc)
+            usedFriends[friendId] = true
         end
-    end
-
-    -- Atualiza a lista de exclusão com os amigos recém-usados
-    for id, _ in pairs(usedIdsForAvatars) do
-        usedFriends[id] = true
     end
 
     return avatars, usedFriends

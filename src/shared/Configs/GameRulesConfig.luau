@@ -1,3 +1,4 @@
+--!strict
 --[[
     GameRulesConfig.luau
     Constantes e parâmetros temporais e numéricos de regras de negócio do Truco Paulista.
@@ -13,10 +14,12 @@ local GameRulesConfig = {
     -- Tempos e limites (em segundos)
     Tempos = {
         CountdownInicio = 5,
+        CountdownSolo = 3,
         LimiteCorteBaralho = 10,
         LimiteRespostaTruco = 15,
+        LimiteJogadaTurno = 25,
         EsperaFinalizacaoMao = 3,
-        EsperaFinalizacaoPartida = 8,
+        EsperaFinalizacaoPartida = 10,
         DelayLimpezaMesa = 1.5,
     },
 
@@ -67,5 +70,17 @@ local GameRulesConfig = {
         TeamB = {2, 4}
     }
 }
+
+local function congelarTabela(t: any)
+    for _, v in pairs(t) do
+        if type(v) == "table" and not table.isfrozen(v) then
+            congelarTabela(v)
+        end
+    end
+    if not table.isfrozen(t) then
+        table.freeze(t)
+    end
+end
+congelarTabela(GameRulesConfig)
 
 return GameRulesConfig

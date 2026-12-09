@@ -1,6 +1,13 @@
-local Eventos = game.ReplicatedStorage:WaitForChild("Events")
+--!strict
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Eventos = ReplicatedStorage:WaitForChild("Events")
 
 local EventBroadcaster = {}
+
+local function ehPlayerValido(jogador: any): boolean
+    return typeof(jogador) == "Instance" and jogador:IsA("Player") and jogador.Parent == Players
+end
 
 -- (I) Interface mínima — Match só precisa dessas funções
 
@@ -14,7 +21,7 @@ local EventBroadcaster = {}
 ]]
 function EventBroadcaster.ParaTodos(assentos, msg, dados, fnEBot)
     for _, jog in pairs(assentos) do
-        if not fnEBot(jog) then
+        if not fnEBot(jog) and ehPlayerValido(jog) then
             Eventos.GameStatusEvent:FireClient(jog, msg, dados)
         end
     end
@@ -29,7 +36,7 @@ end
     @param fnEBot function: Função que verifica se a entidade é um bot.
 ]]
 function EventBroadcaster.ParaJogador(jogador, msg, dados, fnEBot)
-    if jogador and not fnEBot(jogador) then
+    if jogador and not fnEBot(jogador) and ehPlayerValido(jogador) then
         Eventos.GameStatusEvent:FireClient(jogador, msg, dados)
     end
 end
@@ -42,8 +49,9 @@ end
     @param vira table: A carta que define a manilha (vira da rodada).
     @param nomeParceiro string: O nome de exibição do parceiro do jogador.
 ]]
-function EventBroadcaster.DistribuirCartas(jogador, mao, vira, nomeParceiro)
-    Eventos.DealCards:FireClient(jogador, mao, vira, nomeParceiro)
+function EventBroadcaster.DistribuirCartas(jogador, mao, vira, nomeParceiro, ehMaoDeFerro)
+    if not ehPlayerValido(jogador) then return end
+    Eventos.DealCards:FireClient(jogador, mao, vira, nomeParceiro, ehMaoDeFerro == true)
     Eventos.GameStatusEvent:FireClient(jogador, "SHOW_GAME_UI")
 end
 
@@ -55,7 +63,9 @@ end
 ]]
 function EventBroadcaster.AtualizarTurno(humanos, nomeVez, numRodada)
     for _, h in ipairs(humanos) do
-        Eventos.UpdateTurnEvent:FireClient(h, nomeVez, numRodada)
+        if ehPlayerValido(h) then
+            Eventos.UpdateTurnEvent:FireClient(h, nomeVez, numRodada)
+        end
     end
 end
 
@@ -70,7 +80,9 @@ end
 ]]
 function EventBroadcaster.CartaJogada(humanos, nomeExibicao, valor, naipe, escondida, skin)
     for _, h in ipairs(humanos) do
-        Eventos.CardPlayedOnTable:FireClient(h, nomeExibicao, valor, naipe, escondida, skin)
+        if ehPlayerValido(h) then
+            Eventos.CardPlayedOnTable:FireClient(h, nomeExibicao, valor, naipe, escondida, skin)
+        end
     end
 end
 
@@ -82,6 +94,7 @@ end
     @param dados any: Parâmetros extras para a ação solicitada (como limites de tempo).
 ]]
 function EventBroadcaster.PedirAcao(jogador, tipo, dados)
+    if not ehPlayerValido(jogador) then return end
     Eventos.RequestAction:FireClient(jogador, tipo, dados)
 end
 
@@ -94,7 +107,9 @@ end
 ]]
 function EventBroadcaster.SinalEmote(humanos, remetente, tipo)
     for _, h in ipairs(humanos) do
-        Eventos.SignalEvent:FireClient(h, remetente, tipo)
+        if ehPlayerValido(h) then
+            Eventos.SignalEvent:FireClient(h, remetente, tipo)
+        end
     end
 end
 

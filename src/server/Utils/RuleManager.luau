@@ -1,7 +1,8 @@
+--!strict
 local GerenciadorRegras = {}
 
 -- [MÉTODO] Retorna a pontuação numérica (força) de uma carta
-function GerenciadorRegras.CalcularForcaCarta(dadosCarta)
+function GerenciadorRegras.CalcularForcaCarta(dadosCarta: any): number
     if dadosCarta.IsHidden == true then
         return 0 -- Carta encoberta sempre perde
     end

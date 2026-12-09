@@ -2,8 +2,10 @@ local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataManager = require(script.Parent.DataManager)
+local TokenBucket = require(script.Parent.Utils:WaitForChild("TokenBucket"))
 
 local LeaderboardManager = {}
+local bucketLeaderboard = TokenBucket.novo(4, 1.5)
 
 -- OrderedDataStores para cada métrica competitiva
 local ODS_Vitorias = DataStoreService:GetOrderedDataStore("Leaderboard_Vitorias_v1")
@@ -18,6 +20,9 @@ local cacheRanking = {
 
 local cacheNomes = {}
 local pendentesSalvar = {}
+local ultimoValorSalvoODS = {}
+local ultimoTimestampSavePorChave = {}
+local atualizandoRankings = false
 
 local Eventos = ReplicatedStorage:WaitForChild("Events")
 local rfGetLeaderboard = Eventos:WaitForChild("GetLeaderboardData")
@@ -41,69 +46,77 @@ local function obterNomeJogador(userId)
     return "Jogador_" .. tostring(userId)
 end
 
-local TrucoDataStore = DataStoreService:GetDataStore("TrucoData_v1")
-
--- Atualiza o OrderedDataStore com os dados recentes do jogador
+-- Coalesce alterações do jogador na fila debounced (evita rajadas de DataStore - P0-9)
 function LeaderboardManager.AtualizarODSJogador(jogador, dados)
     if not jogador or not dados then return end
     local userId = tostring(jogador.UserId)
     
     pendentesSalvar[userId] = {
         UserId = userId,
-        Vitorias = dados.Vitorias or 0,
-        Pontos = dados.Pontos or 0,
-        RobuxGasto = dados.RobuxGasto or 0
+        Vitorias = math.max(0, math.floor(tonumber(dados.Vitorias) or 0)),
+        Pontos = math.max(0, math.floor(tonumber(dados.Pontos) or 0)),
+        RobuxGasto = math.max(0, math.floor(tonumber(dados.RobuxGasto) or 0)),
     }
-
-    -- Processa rapidamente para refletir na leaderboard sem demora
-    task.spawn(function()
-        task.wait(0.5)
-        LeaderboardManager.SalvarEntradaODS(userId, pendentesSalvar[userId])
-    end)
 end
 
--- Salva uma entrada individual no OrderedDataStore
+-- Salva apenas métricas alteradas no OrderedDataStore respeitando cooldown por chave
 function LeaderboardManager.SalvarEntradaODS(chave, info)
-    if not info then return end
-    local alterou = false
+    if not info then return false end
+    local ultimo = ultimoValorSalvoODS[chave]
+    local novoCache = ultimo and {
+        Vitorias = ultimo.Vitorias,
+        Pontos = ultimo.Pontos,
+        RobuxGasto = ultimo.RobuxGasto,
+    } or {}
 
-    local okVit, errVit = pcall(function()
-        if info.Vitorias and info.Vitorias > 0 then
-            ODS_Vitorias:SetAsync(chave, math.floor(info.Vitorias))
-            alterou = true
+    local function gravarCategoria(ods, campo, valorNovo)
+        local valorAntigo = ultimo and ultimo[campo] or nil
+        if valorAntigo == valorNovo then
+            return true
         end
-    end)
-    if not okVit then warn("[LeaderboardManager] Erro ODS Vitórias:", errVit) end
-
-    local okPts, errPts = pcall(function()
-        if info.Pontos and info.Pontos > 0 then
-            ODS_Pontos:SetAsync(chave, math.floor(info.Pontos))
-            alterou = true
+        if valorNovo <= 0 and valorAntigo == nil then
+            return true
         end
-    end)
-    if not okPts then warn("[LeaderboardManager] Erro ODS Pontos:", errPts) end
-
-    local okRbx, errRbx = pcall(function()
-        if info.RobuxGasto and info.RobuxGasto > 0 then
-            ODS_Robux:SetAsync(chave, math.floor(info.RobuxGasto))
-            alterou = true
-        end
-    end)
-    if not okRbx then warn("[LeaderboardManager] Erro ODS Robux:", errRbx) end
-
-    if alterou then
-        task.delay(1, function()
-            LeaderboardManager.AtualizarTodosRankings()
+        local ok, err = pcall(function()
+            if valorNovo <= 0 then
+                ods:RemoveAsync(chave)
+            else
+                ods:SetAsync(chave, valorNovo)
+            end
         end)
+        if not ok then
+            warn("[LeaderboardManager] Erro ODS " .. campo .. ":", err)
+            return false
+        end
+        novoCache[campo] = valorNovo
+        return true
     end
+
+    local okVit = gravarCategoria(ODS_Vitorias, "Vitorias", info.Vitorias or 0)
+    local okPts = gravarCategoria(ODS_Pontos, "Pontos", info.Pontos or 0)
+    local okRbx = gravarCategoria(ODS_Robux, "RobuxGasto", info.RobuxGasto or 0)
+
+    ultimoValorSalvoODS[chave] = novoCache
+    ultimoTimestampSavePorChave[chave] = os.clock()
+    return okVit and okPts and okRbx
 end
 
--- Processa fila pendente de atualização no OrderedDataStore
+-- Processa fila pendente de atualização no OrderedDataStore com throttling seguro
 local function processarFilaODS()
+    local agora = os.clock()
     for userIdStr, info in pairs(pendentesSalvar) do
-        pendentesSalvar[userIdStr] = nil
-        LeaderboardManager.SalvarEntradaODS(userIdStr, info)
-        task.wait(0.2)
+        local ultimoSave = ultimoTimestampSavePorChave[userIdStr] or 0
+        if (agora - ultimoSave) >= 6 then
+            pendentesSalvar[userIdStr] = nil
+            local ok = LeaderboardManager.SalvarEntradaODS(userIdStr, info)
+            if not ok then
+                -- Reenfileira apenas se ainda não houver atualização mais nova
+                if not pendentesSalvar[userIdStr] then
+                    pendentesSalvar[userIdStr] = info
+                end
+            end
+            task.wait(0.35)
+        end
     end
 end
 
@@ -138,16 +151,24 @@ end
 
 
 function LeaderboardManager.AtualizarTodosRankings()
-    carregarTopRanking(ODS_Vitorias, "Vitorias")
-    task.wait(0.5)
-    carregarTopRanking(ODS_Pontos, "Pontos")
-    task.wait(0.5)
-    carregarTopRanking(ODS_Robux, "Robux")
-    
-    LeaderboardManager.AtualizarQuadroFisico()
-    task.spawn(function()
-        LeaderboardManager.AtualizarPodio3D()
+    if atualizandoRankings then return end
+    atualizandoRankings = true
+    local ok, err = pcall(function()
+        carregarTopRanking(ODS_Vitorias, "Vitorias")
+        task.wait(0.5)
+        carregarTopRanking(ODS_Pontos, "Pontos")
+        task.wait(0.5)
+        carregarTopRanking(ODS_Robux, "Robux")
+        
+        LeaderboardManager.AtualizarQuadroFisico()
+        task.spawn(function()
+            LeaderboardManager.AtualizarPodio3D()
+        end)
     end)
+    atualizandoRankings = false
+    if not ok then
+        warn("[LeaderboardManager] Erro ao atualizar rankings:", tostring(err))
+    end
 end
 
 -- ====================================================================
@@ -214,146 +235,169 @@ function LeaderboardManager._ConfigurarQuadroNoMapa()
     surfaceGuiQuadro.PixelsPerStud = 50
     surfaceGuiQuadro.LightInfluence = 0.15
     surfaceGuiQuadro.Brightness = 0.95
-    surfaceGuiQuadro.Parent = boardPart
 
-    local container = Instance.new("Frame", surfaceGuiQuadro)
+    local container = Instance.new("Frame")
     container.Size = UDim2.new(1, 0, 1, 0)
-    container.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    container.BackgroundColor3 = Color3.fromRGB(252, 248, 238)
+    container.BackgroundTransparency = 0.08
     container.BorderSizePixel = 0
 
-    local grad = Instance.new("UIGradient", container)
-    grad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(245, 247, 252))
-    })
-    grad.Rotation = 90
+    local strokeContainer = Instance.new("UIStroke")
+    strokeContainer.Thickness = 6
+    strokeContainer.Color = Color3.fromRGB(42, 36, 30)
+    strokeContainer.LineJoinMode = Enum.LineJoinMode.Miter
+    strokeContainer.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    strokeContainer.Parent = container
 
-    -- Top Header
-    local header = Instance.new("Frame", container)
-    header.Size = UDim2.new(1, 0, 0, 80)
-    header.BackgroundColor3 = Color3.fromRGB(240, 243, 250)
+    -- Top Header (faixa amarela solar pontuda, sem emojis)
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 82)
+    header.BackgroundColor3 = Color3.fromRGB(255, 204, 54)
+    header.BackgroundTransparency = 0.04
     header.BorderSizePixel = 0
 
-    local linhaDivisoria = Instance.new("Frame", header)
-    linhaDivisoria.Size = UDim2.new(1, 0, 0, 2)
-    linhaDivisoria.Position = UDim2.new(0, 0, 1, -2)
-    linhaDivisoria.BackgroundColor3 = Color3.fromRGB(220, 225, 235)
+    local linhaDivisoria = Instance.new("Frame")
+    linhaDivisoria.Size = UDim2.new(1, 0, 0, 4)
+    linhaDivisoria.Position = UDim2.new(0, 0, 1, -4)
+    linhaDivisoria.BackgroundColor3 = Color3.fromRGB(42, 36, 30)
     linhaDivisoria.BorderSizePixel = 0
+    linhaDivisoria.Parent = header
 
-    textoTituloQuadro = Instance.new("TextLabel", header)
-    textoTituloQuadro.Size = UDim2.new(1, 0, 1, 0)
+    textoTituloQuadro = Instance.new("TextLabel")
+    textoTituloQuadro.Size = UDim2.new(1, -24, 1, -4)
+    textoTituloQuadro.Position = UDim2.new(0, 12, 0, 0)
     textoTituloQuadro.BackgroundTransparency = 1
-    textoTituloQuadro.Text = "🏆 TOP 10 VITÓRIAS — TRUCO PAULISTA"
-    textoTituloQuadro.TextColor3 = Color3.fromRGB(25, 25, 35)
-    textoTituloQuadro.Font = Enum.Font.GothamBlack
-    textoTituloQuadro.TextSize = 30
+    textoTituloQuadro.Text = "TOP 10 VITÓRIAS - TRUCO PAULISTA"
+    textoTituloQuadro.TextColor3 = Color3.fromRGB(40, 34, 28)
+    textoTituloQuadro.Font = Enum.Font.FredokaOne
+    textoTituloQuadro.TextScaled = true
+    local tituloCons = Instance.new("UITextSizeConstraint")
+    tituloCons.MaxTextSize = 34
+    tituloCons.Parent = textoTituloQuadro
+    textoTituloQuadro.Parent = header
+    header.Parent = container
 
     -- Lista de jogadores do quadro
-    frameListaQuadro = Instance.new("ScrollingFrame", container)
-    frameListaQuadro.Size = UDim2.new(1, -40, 1, -100)
-    frameListaQuadro.Position = UDim2.new(0, 20, 0, 90)
+    frameListaQuadro = Instance.new("ScrollingFrame")
+    frameListaQuadro.Size = UDim2.new(1, -36, 1, -104)
+    frameListaQuadro.Position = UDim2.new(0, 18, 0, 92)
     frameListaQuadro.BackgroundTransparency = 1
+    frameListaQuadro.BorderSizePixel = 0
     frameListaQuadro.ScrollBarThickness = 6
+    frameListaQuadro.ScrollBarImageColor3 = Color3.fromRGB(42, 36, 30)
     frameListaQuadro.AutomaticCanvasSize = Enum.AutomaticSize.Y
     
-    local layout = Instance.new("UIListLayout", frameListaQuadro)
+    local layout = Instance.new("UIListLayout")
     layout.Padding = UDim.new(0, 8)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = frameListaQuadro
+
+    local padQuadro = Instance.new("UIPadding")
+    padQuadro.PaddingLeft = UDim.new(0, 4)
+    padQuadro.PaddingRight = UDim.new(0, 12)
+    padQuadro.PaddingTop = UDim.new(0, 4)
+    padQuadro.PaddingBottom = UDim.new(0, 4)
+    padQuadro.Parent = frameListaQuadro
+
+    frameListaQuadro.Parent = container
+    container.Parent = surfaceGuiQuadro
+    surfaceGuiQuadro.Parent = boardPart
 end
 
 function LeaderboardManager.AtualizarQuadroFisico()
     if not frameListaQuadro then return end
     
     for _, filho in ipairs(frameListaQuadro:GetChildren()) do
-        if not filho:IsA("UIListLayout") then filho:Destroy() end
+        if not filho:IsA("UIListLayout") and not filho:IsA("UIPadding") then filho:Destroy() end
     end
     
     local topVitorias = cacheRanking.Vitorias or {}
     
     if #topVitorias == 0 then
-        local lblVazio = Instance.new("TextLabel", frameListaQuadro)
+        local lblVazio = Instance.new("TextLabel")
         lblVazio.Size = UDim2.new(1, 0, 0, 60)
         lblVazio.BackgroundTransparency = 1
         lblVazio.Text = "Aguardando primeiras vitórias registradas..."
-        lblVazio.TextColor3 = Color3.fromRGB(130, 135, 145)
-        lblVazio.Font = Enum.Font.GothamMedium
-        lblVazio.TextSize = 20
+        lblVazio.TextColor3 = Color3.fromRGB(98, 88, 76)
+        lblVazio.Font = Enum.Font.Cartoon
+        lblVazio.TextSize = 22
+        lblVazio.Parent = frameListaQuadro
         return
     end
 
     for rank = 1, math.min(10, #topVitorias) do
         local item = topVitorias[rank]
-        local row = Instance.new("Frame", frameListaQuadro)
+        local row = Instance.new("Frame")
         row.Size = UDim2.new(1, 0, 0, 48)
         row.LayoutOrder = rank
         row.BorderSizePixel = 0
+        row.BackgroundTransparency = 0.06
         
-        -- Destaques limpos no fundo branco
+        -- Destaques claros pontudos estilo feito à mão
+        local corBadge = Color3.fromRGB(244, 238, 224)
         if rank == 1 then
-            row.BackgroundColor3 = Color3.fromRGB(255, 248, 220) -- Dourado creme
+            row.BackgroundColor3 = Color3.fromRGB(255, 244, 198)
+            corBadge = Color3.fromRGB(255, 204, 54)
         elseif rank == 2 then
-            row.BackgroundColor3 = Color3.fromRGB(242, 244, 250) -- Prateado suave
+            row.BackgroundColor3 = Color3.fromRGB(236, 242, 250)
+            corBadge = Color3.fromRGB(178, 192, 212)
         elseif rank == 3 then
-            row.BackgroundColor3 = Color3.fromRGB(250, 242, 235) -- Bronze suave
+            row.BackgroundColor3 = Color3.fromRGB(250, 236, 220)
+            corBadge = Color3.fromRGB(214, 142, 82)
         else
-            row.BackgroundColor3 = (rank % 2 == 0) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(246, 248, 252)
-        end
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
-
-        local borda = Instance.new("UIStroke", row)
-        borda.Thickness = 1.2
-        if rank == 1 then
-            borda.Color = Color3.fromRGB(240, 190, 50)
-            borda.Transparency = 0.2
-        elseif rank == 2 then
-            borda.Color = Color3.fromRGB(195, 200, 215)
-            borda.Transparency = 0.3
-        elseif rank == 3 then
-            borda.Color = Color3.fromRGB(215, 165, 130)
-            borda.Transparency = 0.3
-        else
-            borda.Color = Color3.fromRGB(225, 228, 238)
-            borda.Transparency = 0.5
+            row.BackgroundColor3 = (rank % 2 == 0) and Color3.fromRGB(255, 254, 249) or Color3.fromRGB(247, 242, 230)
         end
 
-        local posText = (rank == 1 and "🥇 1º") or (rank == 2 and "🥈 2º") or (rank == 3 and "🥉 3º") or ("#" .. tostring(rank))
-        local lblRank = Instance.new("TextLabel", row)
-        lblRank.Size = UDim2.new(0, 80, 1, 0)
-        lblRank.Position = UDim2.new(0, 15, 0, 0)
-        lblRank.BackgroundTransparency = 1
-        lblRank.Text = posText
-        if rank == 1 then
-            lblRank.TextColor3 = Color3.fromRGB(180, 125, 0)
-        elseif rank == 2 then
-            lblRank.TextColor3 = Color3.fromRGB(90, 95, 110)
-        elseif rank == 3 then
-            lblRank.TextColor3 = Color3.fromRGB(160, 95, 45)
-        else
-            lblRank.TextColor3 = Color3.fromRGB(110, 115, 125)
-        end
-        lblRank.Font = Enum.Font.GothamBold
+        local borda = Instance.new("UIStroke")
+        borda.Thickness = 2.5
+        borda.Color = Color3.fromRGB(42, 36, 30)
+        borda.LineJoinMode = Enum.LineJoinMode.Miter
+        borda.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        borda.Transparency = (rank <= 3) and 0 or 0.25
+        borda.Parent = row
+
+        local lblRank = Instance.new("TextLabel")
+        lblRank.Size = UDim2.new(0, 62, 0, 34)
+        lblRank.Position = UDim2.new(0, 10, 0.5, 0)
+        lblRank.AnchorPoint = Vector2.new(0, 0.5)
+        lblRank.BackgroundColor3 = corBadge
+        lblRank.BorderSizePixel = 0
+        lblRank.Text = "#" .. tostring(rank)
+        lblRank.TextColor3 = Color3.fromRGB(40, 34, 28)
+        lblRank.Font = Enum.Font.FredokaOne
         lblRank.TextSize = 22
-        lblRank.TextXAlignment = Enum.TextXAlignment.Left
+        local strokeBadge = Instance.new("UIStroke")
+        strokeBadge.Thickness = 2
+        strokeBadge.Color = Color3.fromRGB(42, 36, 30)
+        strokeBadge.LineJoinMode = Enum.LineJoinMode.Miter
+        strokeBadge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        strokeBadge.Parent = lblRank
+        lblRank.Parent = row
 
-        local lblNome = Instance.new("TextLabel", row)
-        lblNome.Size = UDim2.new(0.6, 0, 1, 0)
-        lblNome.Position = UDim2.new(0, 100, 0, 0)
+        local lblNome = Instance.new("TextLabel")
+        lblNome.Size = UDim2.new(0.55, 0, 1, 0)
+        lblNome.Position = UDim2.new(0, 86, 0, 0)
         lblNome.BackgroundTransparency = 1
         lblNome.Text = item.Nome
-        lblNome.TextColor3 = Color3.fromRGB(25, 25, 35) -- Escuro legível
-        lblNome.Font = Enum.Font.GothamBold
-        lblNome.TextSize = 20
+        lblNome.TextColor3 = Color3.fromRGB(40, 34, 28)
+        lblNome.Font = Enum.Font.FredokaOne
+        lblNome.TextSize = 22
         lblNome.TextXAlignment = Enum.TextXAlignment.Left
+        lblNome.TextTruncate = Enum.TextTruncate.AtEnd
+        lblNome.Parent = row
 
-        local lblValor = Instance.new("TextLabel", row)
-        lblValor.Size = UDim2.new(0.3, -20, 1, 0)
-        lblValor.Position = UDim2.new(0.7, 0, 0, 0)
+        local lblValor = Instance.new("TextLabel")
+        lblValor.Size = UDim2.new(0.32, -18, 1, 0)
+        lblValor.Position = UDim2.new(0.68, 0, 0, 0)
         lblValor.BackgroundTransparency = 1
         lblValor.Text = tostring(item.Valor) .. " vitórias"
-        lblValor.TextColor3 = Color3.fromRGB(190, 120, 15) -- Dourado/âmbar escuro
-        lblValor.Font = Enum.Font.GothamBlack
-        lblValor.TextSize = 20
+        lblValor.TextColor3 = Color3.fromRGB(184, 120, 14)
+        lblValor.Font = Enum.Font.FredokaOne
+        lblValor.TextSize = 22
         lblValor.TextXAlignment = Enum.TextXAlignment.Right
+        lblValor.Parent = row
+
+        row.Parent = frameListaQuadro
     end
 end
 
@@ -390,7 +434,7 @@ end
 local function obterDescricaoAvatarSegura(userId)
     if type(userId) == "number" and userId > 0 then
         local ok, desc = pcall(function()
-            return Players:GetHumanoidDescriptionFromUserId(userId)
+            return Players:GetHumanoidDescriptionFromUserIdAsync(userId)
         end)
         if ok and desc then
             return desc
@@ -403,7 +447,6 @@ local function posicionarAvatarNoPedestal(modeloAvatar, pontoCF)
     local hrp = modeloAvatar:FindFirstChild("HumanoidRootPart")
     local humanoide = modeloAvatar:FindFirstChildOfClass("Humanoid")
 
-    -- Calcula deslocamento exato do centro do HumanoidRootPart até a sola dos pés
     local alturaPe = 3.0
     if hrp and humanoide and humanoide.HipHeight > 0.1 then
         alturaPe = humanoide.HipHeight + (hrp.Size.Y * 0.5)
@@ -415,6 +458,7 @@ local function posicionarAvatarNoPedestal(modeloAvatar, pontoCF)
 
     local destinoCF = pontoCF * CFrame.new(0, alturaPe, 0)
     if hrp then
+        hrp.PivotOffset = CFrame.identity
         modeloAvatar.PrimaryPart = hrp
         modeloAvatar:PivotTo(destinoCF)
     else
@@ -438,11 +482,16 @@ local function aplicarAnimacaoPodio(modeloAvatar, rank)
     anim.AnimationId = animId
     anim.Parent = modeloAvatar
 
-    pcall(function()
-        local track = animator:LoadAnimation(anim)
-        track.Looped = true
-        track:Play()
+    local ok, track = pcall(function()
+        local tr = animator:LoadAnimation(anim)
+        tr.Priority = (rank == 1) and Enum.AnimationPriority.Action or Enum.AnimationPriority.Idle
+        tr.Looped = true
+        tr:Play()
+        return tr
     end)
+    if not ok then
+        warn("[LeaderboardManager] Falha ao tocar animação do pódio rank " .. tostring(rank) .. ":", tostring(track))
+    end
 end
 
 function LeaderboardManager.AtualizarPodio3D()
@@ -498,13 +547,16 @@ function LeaderboardManager.AtualizarPodio3D()
                     if antigo then antigo:Destroy() end
 
                     modeloAvatar.Name = nomeModelo
+                    modeloAvatar.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 
-                    -- Remove quaisquer scripts internos e desativa colisão para impedir empurrões
+                    -- Remove quaisquer scripts internos e desativa colisão/queries para impedir empurrões e custo espacial
                     for _, descPart in ipairs(modeloAvatar:GetDescendants()) do
                         if descPart:IsA("BaseScript") then
                             descPart:Destroy()
                         elseif descPart:IsA("BasePart") then
                             descPart.CanCollide = false
+                            descPart.CanTouch = false
+                            descPart.CanQuery = false
                             descPart.Anchored = (descPart.Name == "HumanoidRootPart")
                         end
                     end
@@ -513,6 +565,7 @@ function LeaderboardManager.AtualizarPodio3D()
                     if humanoide then
                         humanoide.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
                         humanoide.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+                        pcall(function() humanoide.EvaluateStateMachine = false end)
                     end
 
                     modeloAvatar.Parent = pastaAvatares
@@ -540,7 +593,14 @@ end
 -- ====================================================================
 
 rfGetLeaderboard.OnServerInvoke = function(jogador, categoria)
-    local cat = categoria or "Vitorias"
+    if not bucketLeaderboard:Consumir(jogador) then
+        return {
+            Categoria = "Vitorias",
+            TopList = cacheRanking.Vitorias or {},
+            MeuDado = {},
+        }
+    end
+    local cat = (typeof(categoria) == "string") and categoria or "Vitorias"
     if not cacheRanking[cat] then cat = "Vitorias" end
     
     local dadosJogador = DataManager.ObterDados(jogador) or {}
@@ -584,10 +644,10 @@ function LeaderboardManager.Inicializar()
         LeaderboardManager.AtualizarTodosRankings()
     end)
 
-    -- Loop de persistência periódica de ODS
+    -- Loop de persistência periódica de ODS (30s)
     task.spawn(function()
         while true do
-            task.wait(15)
+            task.wait(30)
             processarFilaODS()
         end
     end)

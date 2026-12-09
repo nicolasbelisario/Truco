@@ -1,5 +1,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local EventBroadcaster = require(script.Parent.EventBroadcaster)
+local AnalyticsManager = require(script.Parent.Parent.Analytics:WaitForChild("AnalyticsManager"))
+local ProgressionManager = require(script.Parent.Parent:WaitForChild("ProgressionManager"))
 local GameRulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("GameRulesConfig"))
 
 local TrucoHandler = {}
@@ -48,14 +50,21 @@ end
     @param jogador Player/Bot: O jogador que está pedindo Truco.
 ]]
 function TrucoHandler:ProcessarRequest(jogador)
-    if not self.TrucoAtivo then return end -- Mão de Onze/Ferro não tem truco
+    if not self.TrucoAtivo then return false end -- Mão de Onze/Ferro não tem truco
 
     local ctx = self.Ctx
+    if ctx.Estado ~= "PLAYING" then return false end
+    if ctx.RoundManager.AvaliandoQueda or #ctx.RoundManager.CartasNaMesa >= 4 then return false end
+
     local minha = ctx:ObterEquipe(jogador)
-    if self.Estado.AguardandoResposta or self.Estado.EquipePediu == minha then return end
+    if not minha then return false end
+    if ctx.Assentos["Cadeira" .. tostring(ctx.RoundManager.IndexTurnoAtual)] ~= jogador then
+        return false
+    end
+    if self.Estado.AguardandoResposta or self.Estado.EquipePediu == minha then return false end
 
     local prox = (self.Estado.ValorAtual == 1) and 3 or (self.Estado.ValorAtual + 3)
-    if prox > 12 then return end
+    if prox > 12 then return false end
 
     self.Estado.AguardandoResposta = true
     self.Estado.EquipePediu = minha
@@ -64,7 +73,11 @@ function TrucoHandler:ProcessarRequest(jogador)
     self.Estado.IDDesafio += 1
 
     EventBroadcaster.ParaTodos(ctx.Assentos, "TRUCO_CALLED", prox, ctx.VerificarBot)
+    if not ctx:EBot(jogador) then
+        ProgressionManager.RegistrarInteracaoTruco(jogador)
+    end
     self:_PedirResposta((minha == "A") and "B" or "A", prox, jogador)
+    return true
 end
 
 function TrucoHandler:_ExecutarDecisao(jogador, decisao)
@@ -75,9 +88,10 @@ function TrucoHandler:_ExecutarDecisao(jogador, decisao)
     elseif decisao == "Correr" then
         self:_Resolver(false, true)
     elseif decisao == "Aumentar" then
+        if self.Estado.ValorPendente >= GameRulesConfig.ValoresMao.Doze then return end
         self.Estado.ValorAtual = self.Estado.ValorPendente
         ctx:OnValorAtualizado(self.Estado.ValorAtual)
-        local prox = math.min(self.Estado.ValorAtual + 3, 12)
+        local prox = math.min(self.Estado.ValorAtual + 3, GameRulesConfig.ValoresMao.Doze)
         self.Estado.EquipePediu = minha
         self.Estado.ValorPendente = prox
         self.Estado.Votos = {}
@@ -96,11 +110,18 @@ end
 ]]
 function TrucoHandler:ProcessarResponse(jogador, subAcao)
     if not self.Estado.AguardandoResposta then return end
+    if subAcao ~= "Aceitar" and subAcao ~= "Correr" and subAcao ~= "Aumentar" then return end
+    if subAcao == "Aumentar" and self.Estado.ValorPendente >= GameRulesConfig.ValoresMao.Doze then return end
+
     local ctx = self.Ctx
+    if ctx.Estado ~= "PLAYING" then return end
     local minha = ctx:ObterEquipe(jogador)
-    if minha == self.Estado.EquipePediu then return end
+    if not minha or minha == self.Estado.EquipePediu then return end
 
     self.Estado.Votos[jogador] = subAcao
+    if not ctx:EBot(jogador) then
+        ProgressionManager.RegistrarInteracaoTruco(jogador)
+    end
     local parceiro = ctx:ObterParceiro(jogador)
 
     if ctx:EBot(parceiro) or not parceiro then
@@ -142,7 +163,7 @@ function TrucoHandler:SubstituirJogador(jogadorAntigo, botTemp)
         local valorPendente = self.Estado.ValorPendente
         task.delay(1.5, function()
             if self.Estado.AguardandoResposta and self.Estado.IDDesafio == idAtual then
-                botTemp:DecidirTruco(valorPendente, ctx:OnObterValorRodada())
+                botTemp:DecidirTruco(valorPendente, ctx:OnObterValorRodada(), idAtual)
             end
         end)
     end
@@ -160,11 +181,26 @@ function TrucoHandler:_Resolver(aceitou, correu)
     self.Estado.IDDesafio += 1
     EventBroadcaster.ParaTodos(ctx.Assentos, "HIDE_TRUCO_BTN", 0, ctx.VerificarBot)
 
+    local valorDesafio = self.Estado.ValorPendente or self.Estado.ValorAtual or 3
+    local desfecho = aceitou and "Accepted" or "Fled"
+    for _, jog in pairs(ctx.Assentos) do
+        if not ctx:EBot(jog) then
+            AnalyticsManager.RegistrarEventoCustom(jog, "TrucoChallengeOutcome", valorDesafio, { desfecho })
+        end
+    end
+
     if correu then
+        if ctx.Estado ~= "PLAYING" then return end
+        ctx.Estado = "SCORING"
+        local idPartidaAtual = ctx.IDPartida
+        local idRodadaAtual = ctx.RoundManager.IDRodada
         local venc = self.Estado.EquipePediu
         local fug  = (venc == "A") and "B" or "A"
         EventBroadcaster.ParaTodos(ctx.Assentos, "TRUCO_FUGIU", ctx:ObterNomesEquipe(fug), ctx.VerificarBot)
         task.wait(2)
+        if ctx.IDPartida ~= idPartidaAtual or ctx.RoundManager.IDRodada ~= idRodadaAtual or ctx.Estado ~= "SCORING" then
+            return
+        end
         ctx:OnTrucoCorreu(venc, self.Estado.ValorAtual)
     elseif aceitou then
         self.Estado.ValorAtual = self.Estado.ValorPendente
@@ -200,12 +236,12 @@ function TrucoHandler:_PedirResposta(equipeAlvo, valor, quemPediu)
         end
     end
 
+    local botAcionado = false
     for _, jog in pairs(ctx.Assentos) do
         if ctx:EBot(jog) then
-            if ctx:ObterEquipe(jog) == equipeAlvo and not temHumano then
-                task.delay(math.random(1, 3), function()
-                    jog:DecidirTruco(valor, ctx:OnObterValorRodada())
-                end)
+            if ctx:ObterEquipe(jog) == equipeAlvo and not temHumano and not botAcionado then
+                botAcionado = true
+                jog:DecidirTruco(valor, ctx:OnObterValorRodada(), idAtual)
             end
         elseif ctx:ObterEquipe(jog) == equipeAlvo then
             local nomeExib = ctx:EBot(quemPediu) and quemPediu.Nome or quemPediu.Name

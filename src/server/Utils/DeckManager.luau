@@ -1,3 +1,4 @@
+--!strict
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ConfiguracoesCartas = require(Shared:WaitForChild("CardSettings"))
@@ -5,8 +6,8 @@ local ConfiguracoesCartas = require(Shared:WaitForChild("CardSettings"))
 local GerenciadorBaralho = {}
 
 -- [MÉTODO] Cria e RETORNA um novo baralho com todas as cartas válidas
-function GerenciadorBaralho.CriarBaralho()
-    local baralho = {}
+function GerenciadorBaralho.CriarBaralho(): { any }
+    local baralho: { any } = {}
     local forcaAbsoluta = 1
     for _, valor in ipairs(ConfiguracoesCartas.Values) do
         for _, naipe in ipairs(ConfiguracoesCartas.Suits) do
@@ -67,13 +68,17 @@ end
 
 -- [MÉTODO] Corta o baralho movendo parte dele do topo para o fundo
 function GerenciadorBaralho.Cortar(baralho, numCortes)
-    if not baralho then return end
-    if numCortes < 1 or numCortes > 3 then numCortes = 1 end
+    if type(baralho) ~= "table" then return end
+    if type(numCortes) ~= "number" or numCortes ~= numCortes or math.abs(numCortes) == math.huge then
+        numCortes = 1
+    else
+        numCortes = math.clamp(math.floor(numCortes), 1, 3)
+    end
     
     local tamanho = #baralho
     if tamanho < 10 then return end 
 
-    for i = 1, numCortes do
+    for _ = 1, numCortes do
         local minPonto = 5
         local maxPonto = tamanho - 5
         

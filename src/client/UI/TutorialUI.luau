@@ -1,20 +1,10 @@
-local TweenService = game:GetService("TweenService")
 local GuideAvatar = require(script.Parent:WaitForChild("GuideAvatar"))
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
 
 local TutorialUI = {}
 
--- ==========================================
--- DESIGN SYSTEM
--- ==========================================
-local BG_ESCURO  = Color3.fromRGB(18, 18, 24)
-local BG_PAINEL  = Color3.fromRGB(28, 28, 36)
-local BG_BOTAO   = Color3.fromRGB(40, 40, 52)
-local ACENTO     = Color3.fromRGB(240, 160, 40)
-local OURO_VIVO  = Color3.fromRGB(255, 222, 72)
-local VERDE      = Color3.fromRGB(39, 174, 96)
-local AZUL       = Color3.fromRGB(45, 138, 220)
-local TEXTO_PRIM = Color3.new(1, 1, 1)
-local TEXTO_SEC  = Color3.fromRGB(185, 188, 202)
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 -- Referências de Slides
 local menuTutorial, imgTutorial, textoTutorial, tituloTutorial, indicadorSlide
@@ -25,7 +15,10 @@ local slideAtualTutorial = 1
 -- Referências de Boas-Vindas (1ª sessão / Barraca)
 local backdropBoasVindas, modalBoasVindas, tituloBoasVindas, textoBoasVindas
 local btnPularBoasVindas = nil
+local btnAprenderBoasVindas = nil
 local retratoBoasVindas = nil
+local tutorialJaConcluido = false
+local reaberturaAtual = false
 
 local btnTutorialAbrir = nil
 local estaSentado = false
@@ -55,7 +48,7 @@ local SLIDES_TUTORIAL = {
     },
     {
         Titulo = "AS MANILHAS",
-        Texto  = "A Manilha é a carta logo acima da Vira (ex: Vira 5 → Manilha 6). Suas Manilhas brilham em dourado na mão: ZAP ♣️ > COPAS ♥️ > ESPADAS ♠️ > OUROS ♦️!",
+        Texto  = "A Manilha é a carta logo acima da Vira (ex: Vira 5 -> Manilha 6). Suas Manilhas brilham em dourado na mão: ZAP (Paus) > COPAS > ESPADAS > OUROS!",
         Imagem = "rbxassetid://109233300765686",
     },
     {
@@ -87,10 +80,10 @@ local function atualizarSlideTutorial()
 
     if dados.Imagem ~= "" then
         imgTutorial.Image = dados.Imagem
-        imgTutorial.BackgroundTransparency = 1
+        imgTutorial.BackgroundTransparency = 0.08
     else
         imgTutorial.Image = ""
-        imgTutorial.BackgroundTransparency = 0
+        imgTutorial.BackgroundTransparency = 0.08
     end
 
     local ehUltimo = (slideAtualTutorial == #SLIDES_TUTORIAL)
@@ -106,35 +99,35 @@ local function atualizarSlideTutorial()
         end
         if not estaSentado then
             btnAnteriorTut.Size     = UDim2.new(0.24, 0, 0, 42)
-            btnAnteriorTut.Position = UDim2.new(0.05, 0, 1, -52)
+            btnAnteriorTut.Position = UDim2.new(0.05, 0, 1, -54)
             btnAnteriorTut.Text     = "< VOLTAR"
 
-            btnProximoTut.Size             = UDim2.new(0.24, 0, 0, 42)
-            btnProximoTut.Position         = UDim2.new(0.71, 0, 1, -52)
-            btnProximoTut.Text             = "FECHAR"
-            btnProximoTut.BackgroundColor3 = BG_BOTAO
+            btnProximoTut.Size     = UDim2.new(0.24, 0, 0, 42)
+            btnProximoTut.Position = UDim2.new(0.71, 0, 1, -54)
+            btnProximoTut.Text     = "FECHAR"
+            UITheme.SetButtonVariant(btnProximoTut, "neutral", 0.08)
         else
             btnAnteriorTut.Size     = UDim2.new(0.4, 0, 0, 44)
-            btnAnteriorTut.Position = UDim2.new(0.07, 0, 1, -54)
+            btnAnteriorTut.Position = UDim2.new(0.07, 0, 1, -56)
             btnAnteriorTut.Text     = "< ANTERIOR"
 
-            btnProximoTut.Size             = UDim2.new(0.4, 0, 0, 44)
-            btnProximoTut.Position         = UDim2.new(0.53, 0, 1, -54)
-            btnProximoTut.Text             = "ENTENDI!"
-            btnProximoTut.BackgroundColor3 = AZUL
+            btnProximoTut.Size     = UDim2.new(0.4, 0, 0, 44)
+            btnProximoTut.Position = UDim2.new(0.53, 0, 1, -56)
+            btnProximoTut.Text     = "ENTENDI!"
+            UITheme.SetButtonVariant(btnProximoTut, "blue", 0.04)
         end
     else
         if btnTestarSoloSlide then
             btnTestarSoloSlide.Visible = false
         end
         btnAnteriorTut.Size     = UDim2.new(0.36, 0, 0, 42)
-        btnAnteriorTut.Position = UDim2.new(0.06, 0, 1, -52)
+        btnAnteriorTut.Position = UDim2.new(0.06, 0, 1, -54)
         btnAnteriorTut.Text     = "< ANTERIOR"
 
-        btnProximoTut.Size             = UDim2.new(0.36, 0, 0, 42)
-        btnProximoTut.Position         = UDim2.new(0.58, 0, 1, -52)
-        btnProximoTut.Text             = "PRÓXIMO >"
-        btnProximoTut.BackgroundColor3 = VERDE
+        btnProximoTut.Size     = UDim2.new(0.36, 0, 0, 42)
+        btnProximoTut.Position = UDim2.new(0.58, 0, 1, -54)
+        btnProximoTut.Text     = "PRÓXIMO >"
+        UITheme.SetButtonVariant(btnProximoTut, "green", 0.04)
     end
 
     if retratoSlide then
@@ -146,8 +139,8 @@ local function criarModalBoasVindas(pai)
     backdropBoasVindas = Instance.new("Frame")
     backdropBoasVindas.Name = "BackdropBoasVindasTutorial"
     backdropBoasVindas.Size = UDim2.new(1, 0, 1, 0)
-    backdropBoasVindas.BackgroundColor3 = Color3.new(0, 0, 0)
-    backdropBoasVindas.BackgroundTransparency = 0.45
+    backdropBoasVindas.BackgroundColor3 = Color3.fromRGB(22, 20, 18)
+    backdropBoasVindas.BackgroundTransparency = 0.55
     backdropBoasVindas.Visible = false
     backdropBoasVindas.Active = true
     backdropBoasVindas.ZIndex = 135
@@ -155,36 +148,33 @@ local function criarModalBoasVindas(pai)
 
     modalBoasVindas = Instance.new("Frame")
     modalBoasVindas.Name = "ModalBoasVindasTutorial"
-    modalBoasVindas.Size = UDim2.new(0.92, 0, 0, 355)
+    modalBoasVindas.Size = UDim2.new(0.92, 0, 0.88, 0)
     modalBoasVindas.Position = UDim2.new(0.5, 0, 0.5, 0)
     modalBoasVindas.AnchorPoint = Vector2.new(0.5, 0.5)
-    modalBoasVindas.BackgroundColor3 = BG_ESCURO
-    modalBoasVindas.BorderSizePixel = 0
     modalBoasVindas.ZIndex = 136
     modalBoasVindas.Parent = backdropBoasVindas
-    Instance.new("UICorner", modalBoasVindas).CornerRadius = UDim.new(0, 18)
+
+    UITheme.ApplyPanel(modalBoasVindas, {
+        transparency = 0.10,
+        borderThickness = 3,
+    })
 
     local sizeCons = Instance.new("UISizeConstraint", modalBoasVindas)
-    sizeCons.MaxSize = Vector2.new(515, 375)
+    sizeCons.MaxSize = Vector2.new(530, 360)
 
-    local strokeModal = Instance.new("UIStroke", modalBoasVindas)
-    strokeModal.Thickness = 2
-    strokeModal.Color = ACENTO
-    strokeModal.Transparency = 0.1
+    -- Faixa de cabeçalho
+    local header, hdrTitle = UITheme.CreateHeaderBar(modalBoasVindas, "GOSTARIA DE APRENDER A JOGAR?", C.Gold, 48, 137)
+    tituloBoasVindas = hdrTitle
+    tituloBoasVindas.Name = "TituloBoasVindas"
+    tituloBoasVindas.TextScaled = true
+    Instance.new("UITextSizeConstraint", tituloBoasVindas).MaxTextSize = 20
 
-    -- Botão X discreto no canto superior direito
-    local btnFecharX = Instance.new("TextButton", modalBoasVindas)
+    local btnFecharX = Instance.new("TextButton", header)
     btnFecharX.Name = "BtnFecharBoasVindas"
-    btnFecharX.Size = UDim2.new(0, 32, 0, 32)
-    btnFecharX.Position = UDim2.new(1, -12, 0, 12)
-    btnFecharX.AnchorPoint = Vector2.new(1, 0)
-    btnFecharX.BackgroundColor3 = BG_BOTAO
-    btnFecharX.Text = "X"
-    btnFecharX.TextColor3 = TEXTO_PRIM
-    btnFecharX.Font = Enum.Font.GothamBlack
-    btnFecharX.TextSize = 15
-    btnFecharX.ZIndex = 138
-    Instance.new("UICorner", btnFecharX).CornerRadius = UDim.new(1, 0)
+    btnFecharX.Position = UDim2.new(1, -8, 0.5, -1)
+    btnFecharX.AnchorPoint = Vector2.new(1, 0.5)
+    btnFecharX.ZIndex = 139
+    UITheme.StyleCloseButton(btnFecharX, 32)
     btnFecharX.Activated:Connect(function()
         TutorialUI.FecharBoasVindas(true)
     end)
@@ -192,8 +182,8 @@ local function criarModalBoasVindas(pai)
     -- Personagem guia da barraca do tutorial (copinhodecocacola) no cantinho esquerdo
     retratoBoasVindas = GuideAvatar.CriarRetrato(modalBoasVindas, {
         Name = "RetratoBoasVindasGuia",
-        Size = UDim2.new(0, 118, 0, 142),
-        Position = UDim2.new(0, 18, 0, 22),
+        Size = UDim2.new(0, 108, 0, 128),
+        Position = UDim2.new(0, 16, 0, 58),
         AnchorPoint = Vector2.new(0, 0),
         ZIndex = 137,
         MostrarTag = true,
@@ -201,99 +191,61 @@ local function criarModalBoasVindas(pai)
         FieldOfView = 36,
     })
 
-    tituloBoasVindas = Instance.new("TextLabel", modalBoasVindas)
-    tituloBoasVindas.Name = "TituloBoasVindas"
-    tituloBoasVindas.Size = UDim2.new(1, -184, 0, 34)
-    tituloBoasVindas.Position = UDim2.new(0, 148, 0, 22)
-    tituloBoasVindas.BackgroundTransparency = 1
-    tituloBoasVindas.Text = "GOSTARIA DE APRENDER A JOGAR?"
-    tituloBoasVindas.TextColor3 = OURO_VIVO
-    tituloBoasVindas.Font = Enum.Font.GothamBlack
-    tituloBoasVindas.TextScaled = true
-    tituloBoasVindas.TextXAlignment = Enum.TextXAlignment.Left
-    tituloBoasVindas.ZIndex = 137
-    Instance.new("UITextSizeConstraint", tituloBoasVindas).MaxTextSize = 19
+    -- Caixa de fala clara e pontuda
+    local caixaFala = Instance.new("Frame", modalBoasVindas)
+    caixaFala.Size = UDim2.new(1, -152, 0, 128)
+    caixaFala.Position = UDim2.new(0, 136, 0, 58)
+    caixaFala.ZIndex = 137
+    UITheme.ApplyCard(caixaFala, { bg = C.Card, transparency = 0.08, borderThickness = 2 })
 
-    textoBoasVindas = Instance.new("TextLabel", modalBoasVindas)
+    local padFala = Instance.new("UIPadding", caixaFala)
+    padFala.PaddingTop = UDim.new(0, 8)
+    padFala.PaddingBottom = UDim.new(0, 8)
+    padFala.PaddingLeft = UDim.new(0, 10)
+    padFala.PaddingRight = UDim.new(0, 10)
+
+    textoBoasVindas = Instance.new("TextLabel", caixaFala)
     textoBoasVindas.Name = "TextoBoasVindas"
-    textoBoasVindas.Size = UDim2.new(1, -166, 0, 102)
-    textoBoasVindas.Position = UDim2.new(0, 148, 0, 62)
+    textoBoasVindas.Size = UDim2.new(1, 0, 1, 0)
     textoBoasVindas.BackgroundTransparency = 1
-    textoBoasVindas.Text = "Oi! Eu sou a guia do Truco Paulista.\n\nQuer fazer uma partida rápida guiada contra bots para aprender Manilhas, TRUCO e SEIS em 1 minuto?"
-    textoBoasVindas.TextColor3 = TEXTO_PRIM
-    textoBoasVindas.Font = Enum.Font.GothamMedium
-    textoBoasVindas.TextSize = 16
+    textoBoasVindas.Text = "Oi! Eu sou a guia do Truco Paulista.\n\nAprenda Manilhas, TRUCO e SEIS em 1 minuto e ganhe +60 Pontos!"
+    textoBoasVindas.TextColor3 = C.Ink
+    textoBoasVindas.Font = F.Body
+    textoBoasVindas.TextScaled = true
     textoBoasVindas.TextWrapped = true
     textoBoasVindas.TextXAlignment = Enum.TextXAlignment.Left
     textoBoasVindas.TextYAlignment = Enum.TextYAlignment.Top
-    textoBoasVindas.ZIndex = 137
+    textoBoasVindas.ZIndex = 138
+    Instance.new("UITextSizeConstraint", textoBoasVindas).MaxTextSize = 16
 
-    -- Botão Principal: Partida Tutorial Scriptada
+    -- 2 CTAs principais claros (sem paralisia de escolha - P1-5)
     local btnAprender = Instance.new("TextButton", modalBoasVindas)
     btnAprender.Name = "BtnIniciarTutorialInterativo"
-    btnAprender.Size = UDim2.new(1, -36, 0, 46)
-    btnAprender.Position = UDim2.new(0.5, 0, 1, -158)
+    btnAprender.Size = UDim2.new(1, -32, 0, 46)
+    btnAprender.Position = UDim2.new(0.5, 0, 1, -142)
     btnAprender.AnchorPoint = Vector2.new(0.5, 0)
-    btnAprender.BackgroundColor3 = VERDE
-    btnAprender.Text = "🎮 SIM, QUERO APRENDER! (PARTIDA GUIADA)"
-    btnAprender.TextColor3 = TEXTO_PRIM
-    btnAprender.Font = Enum.Font.GothamBlack
+    btnAprender.Text = "APRENDER EM 1 MIN (+60 PTS)"
     btnAprender.TextSize = 15
-    btnAprender.AutoButtonColor = true
     btnAprender.ZIndex = 138
-    Instance.new("UICorner", btnAprender).CornerRadius = UDim.new(0, 11)
-    local strokeAprender = Instance.new("UIStroke", btnAprender)
-    strokeAprender.Color = Color3.fromRGB(145, 255, 185)
-    strokeAprender.Thickness = 1.6
-    strokeAprender.Transparency = 0.3
+    UITheme.StyleButton(btnAprender, "green", { transparency = 0.04, borderThickness = 2.5 })
+    btnAprenderBoasVindas = btnAprender
 
     btnAprender.Activated:Connect(function()
         TutorialUI.FecharBoasVindas(false)
-        notificarTutorialVisto()
         if callbacksConfig.onIniciarPartidaTutorial then
             callbacksConfig.onIniciarPartidaTutorial()
         end
     end)
 
-    -- Linha Secundária: Guia em Slides + Ir para Mesa Solo
-    local btnSlides = Instance.new("TextButton", modalBoasVindas)
-    btnSlides.Name = "BtnAbrirSlides"
-    btnSlides.Size = UDim2.new(0.48, -14, 0, 40)
-    btnSlides.Position = UDim2.new(0, 18, 1, -102)
-    btnSlides.BackgroundColor3 = BG_PAINEL
-    btnSlides.Text = "📖 VER SLIDES"
-    btnSlides.TextColor3 = TEXTO_PRIM
-    btnSlides.Font = Enum.Font.GothamBold
-    btnSlides.TextSize = 13
-    btnSlides.AutoButtonColor = true
-    btnSlides.ZIndex = 138
-    Instance.new("UICorner", btnSlides).CornerRadius = UDim.new(0, 10)
-    local strokeSlides = Instance.new("UIStroke", btnSlides)
-    strokeSlides.Color = Color3.fromRGB(75, 78, 98)
-    strokeSlides.Thickness = 1.2
-
-    btnSlides.Activated:Connect(function()
-        TutorialUI.FecharBoasVindas(true)
-        TutorialUI.Mostrar(true)
-    end)
-
     local btnMesaSolo = Instance.new("TextButton", modalBoasVindas)
     btnMesaSolo.Name = "BtnIrMesaSoloBoasVindas"
-    btnMesaSolo.Size = UDim2.new(0.48, -14, 0, 40)
-    btnMesaSolo.Position = UDim2.new(1, -18, 1, -102)
-    btnMesaSolo.AnchorPoint = Vector2.new(1, 0)
-    btnMesaSolo.BackgroundColor3 = BG_PAINEL
-    btnMesaSolo.Text = "🤖 IR PARA MESA SOLO"
-    btnMesaSolo.TextColor3 = OURO_VIVO
-    btnMesaSolo.Font = Enum.Font.GothamBold
-    btnMesaSolo.TextSize = 13
-    btnMesaSolo.AutoButtonColor = true
+    btnMesaSolo.Size = UDim2.new(1, -32, 0, 42)
+    btnMesaSolo.Position = UDim2.new(0.5, 0, 1, -90)
+    btnMesaSolo.AnchorPoint = Vector2.new(0.5, 0)
+    btnMesaSolo.Text = "JOGAR AGORA (MESA SOLO)"
+    btnMesaSolo.TextSize = 15
     btnMesaSolo.ZIndex = 138
-    Instance.new("UICorner", btnMesaSolo).CornerRadius = UDim.new(0, 10)
-    local strokeSolo = Instance.new("UIStroke", btnMesaSolo)
-    strokeSolo.Color = ACENTO
-    strokeSolo.Thickness = 1.3
-    strokeSolo.Transparency = 0.25
+    UITheme.StyleButton(btnMesaSolo, "gold", { transparency = 0.06, borderThickness = 2 })
 
     btnMesaSolo.Activated:Connect(function()
         TutorialUI.FecharBoasVindas(true)
@@ -302,21 +254,30 @@ local function criarModalBoasVindas(pai)
         end
     end)
 
-    -- Botão Discreto: Pular Tutorial (nunca intrusivo para veteranos)
+    -- Links secundários compactos no rodapé
+    local btnSlides = Instance.new("TextButton", modalBoasVindas)
+    btnSlides.Name = "BtnAbrirSlides"
+    btnSlides.Size = UDim2.new(0.46, -12, 0, 34)
+    btnSlides.Position = UDim2.new(0, 16, 1, -42)
+    btnSlides.Text = "Ver Slides"
+    btnSlides.TextSize = 13
+    btnSlides.ZIndex = 138
+    UITheme.StyleButton(btnSlides, "blue", { transparency = 0.08, borderThickness = 2 })
+
+    btnSlides.Activated:Connect(function()
+        TutorialUI.FecharBoasVindas(true)
+        TutorialUI.Mostrar(true)
+    end)
+
     btnPularBoasVindas = Instance.new("TextButton", modalBoasVindas)
     btnPularBoasVindas.Name = "BtnPularTutorial"
-    btnPularBoasVindas.Size = UDim2.new(1, -36, 0, 34)
-    btnPularBoasVindas.Position = UDim2.new(0.5, 0, 1, -48)
-    btnPularBoasVindas.AnchorPoint = Vector2.new(0.5, 0)
-    btnPularBoasVindas.BackgroundColor3 = BG_BOTAO
-    btnPularBoasVindas.BackgroundTransparency = 0.35
-    btnPularBoasVindas.Text = "Pular Tutorial (Já sei jogar)"
-    btnPularBoasVindas.TextColor3 = TEXTO_SEC
-    btnPularBoasVindas.Font = Enum.Font.GothamMedium
+    btnPularBoasVindas.Size = UDim2.new(0.46, -12, 0, 34)
+    btnPularBoasVindas.Position = UDim2.new(1, -16, 1, -42)
+    btnPularBoasVindas.AnchorPoint = Vector2.new(1, 0)
+    btnPularBoasVindas.Text = "Já sei jogar"
     btnPularBoasVindas.TextSize = 13
-    btnPularBoasVindas.AutoButtonColor = true
     btnPularBoasVindas.ZIndex = 138
-    Instance.new("UICorner", btnPularBoasVindas).CornerRadius = UDim.new(0, 9)
+    UITheme.StyleButton(btnPularBoasVindas, "neutral", { transparency = 0.16, borderThickness = 2 })
 
     btnPularBoasVindas.Activated:Connect(function()
         TutorialUI.FecharBoasVindas(true)
@@ -331,38 +292,7 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
     end
 
     if containerMenu then
-        btnTutorialAbrir = Instance.new("TextButton", containerMenu)
-        btnTutorialAbrir.Name            = "BtnTutorial"
-        btnTutorialAbrir.Size            = UDim2.new(0, 46, 0, 46)
-        btnTutorialAbrir.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-        btnTutorialAbrir.BackgroundTransparency = 0.25
-        btnTutorialAbrir.Text            = "❓"
-        btnTutorialAbrir.TextSize        = 22
-        btnTutorialAbrir.TextColor3      = TEXTO_PRIM
-        btnTutorialAbrir.Font            = Enum.Font.GothamBlack
-        btnTutorialAbrir.AutoButtonColor = true
-        btnTutorialAbrir.LayoutOrder     = 3
-        btnTutorialAbrir.ZIndex          = 41
-        Instance.new("UICorner", btnTutorialAbrir).CornerRadius = UDim.new(1, 0)
-
-        local bordaBtn = Instance.new("UIStroke", btnTutorialAbrir)
-        bordaBtn.Thickness    = 1.5
-        bordaBtn.Color        = Color3.new(1, 1, 1)
-        bordaBtn.Transparency = 0.8
-
-        btnTutorialAbrir.MouseEnter:Connect(function()
-            TweenService:Create(btnTutorialAbrir, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.05,
-                BackgroundColor3 = Color3.fromRGB(38, 38, 46)
-            }):Play()
-        end)
-        btnTutorialAbrir.MouseLeave:Connect(function()
-            TweenService:Create(btnTutorialAbrir, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.25,
-                BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-            }):Play()
-        end)
-
+        btnTutorialAbrir = UITheme.CreateSidebarButton(containerMenu, "BtnTutorial", "AJUDA", C.Blue, 3, 41)
         btnTutorialAbrir.Activated:Connect(function()
             TutorialUI.Alternar()
         end)
@@ -371,54 +301,60 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
     -- Modal de boas-vindas (1ª sessão + barraca do tutorial)
     criarModalBoasVindas(pai)
 
-    -- Modal principal de slides
+    -- Modal principal de slides (claro, meio transparente, pontudo)
     menuTutorial = Instance.new("Frame")
-    menuTutorial.Name            = "MenuTutorial"
-    menuTutorial.Size            = UDim2.new(0.92, 0, 0.86, 0)
-    menuTutorial.Position        = UDim2.new(0.5, 0, 0.5, 0)
-    menuTutorial.AnchorPoint     = Vector2.new(0.5, 0.5)
-    menuTutorial.BackgroundColor3 = BG_ESCURO
-    menuTutorial.Visible         = false
-    menuTutorial.ZIndex          = 60
-    menuTutorial.Parent          = pai
-    Instance.new("UICorner", menuTutorial).CornerRadius = UDim.new(0, 16)
+    menuTutorial.Name        = "MenuTutorial"
+    menuTutorial.Size        = UDim2.new(0.92, 0, 0.86, 0)
+    menuTutorial.Position    = UDim2.new(0.5, 0, 0.5, 0)
+    menuTutorial.AnchorPoint = Vector2.new(0.5, 0.5)
+    menuTutorial.Visible     = false
+    menuTutorial.ZIndex      = 60
+    menuTutorial.Parent      = pai
 
-    local bordaModal = Instance.new("UIStroke", menuTutorial)
-    bordaModal.Thickness = 1.5
-    bordaModal.Color     = Color3.fromRGB(55, 55, 70)
+    UITheme.ApplyPanel(menuTutorial, {
+        transparency = 0.10,
+        borderThickness = 3,
+    })
 
     local sizeCons = Instance.new("UISizeConstraint", menuTutorial)
-    sizeCons.MaxSize = Vector2.new(560, 520)
+    sizeCons.MaxSize = Vector2.new(580, 535)
 
-    -- Mini retrato da personagem guia no cantinho superior esquerdo do modal
-    retratoSlide = GuideAvatar.CriarRetrato(menuTutorial, {
+    -- Faixa de cabeçalho
+    local header = Instance.new("Frame", menuTutorial)
+    header.Name = "HeaderTutorial"
+    header.Size = UDim2.new(1, 0, 0, 64)
+    header.BackgroundColor3 = C.Gold
+    header.BackgroundTransparency = 0.08
+    header.BorderSizePixel = 0
+    header.ZIndex = 61
+
+    local divHeader = Instance.new("Frame", header)
+    divHeader.Size = UDim2.new(1, 0, 0, 3)
+    divHeader.Position = UDim2.new(0, 0, 1, 0)
+    divHeader.AnchorPoint = Vector2.new(0, 1)
+    divHeader.BackgroundColor3 = C.Border
+    divHeader.BorderSizePixel = 0
+    divHeader.ZIndex = 62
+
+    -- Mini retrato quadrado da personagem guia no cantinho esquerdo do header
+    retratoSlide = GuideAvatar.CriarRetrato(header, {
         Name = "RetratoSlideGuia",
-        Size = UDim2.new(0, 56, 0, 56),
-        Position = UDim2.new(0, 14, 0, 10),
-        AnchorPoint = Vector2.new(0, 0),
-        ZIndex = 62,
-        CornerRadius = UDim.new(1, 0),
+        Size = UDim2.new(0, 50, 0, 50),
+        Position = UDim2.new(0, 10, 0.5, -1),
+        AnchorPoint = Vector2.new(0, 0.5),
+        ZIndex = 63,
         MostrarTag = false,
         DistanciaCamera = 3.6,
         FieldOfView = 35,
     })
 
     -- Botão fechar
-    local btnFechar = Instance.new("TextButton")
-    btnFechar.Name            = "BtnFechar"
-    btnFechar.Size            = UDim2.new(0, 36, 0, 36)
-    btnFechar.Position        = UDim2.new(1, -12, 0, 12)
-    btnFechar.AnchorPoint     = Vector2.new(1, 0)
-    btnFechar.BackgroundColor3 = BG_BOTAO
-    btnFechar.Text            = "X"
-    btnFechar.TextColor3      = TEXTO_PRIM
-    btnFechar.Font            = Enum.Font.GothamBlack
-    btnFechar.TextScaled      = false
-    btnFechar.TextSize        = 18
-    btnFechar.AutoButtonColor = true
-    btnFechar.ZIndex          = 62
-    btnFechar.Parent          = menuTutorial
-    Instance.new("UICorner", btnFechar).CornerRadius = UDim.new(1, 0)
+    local btnFechar = Instance.new("TextButton", header)
+    btnFechar.Name        = "BtnFechar"
+    btnFechar.Position    = UDim2.new(1, -10, 0.5, -1)
+    btnFechar.AnchorPoint = Vector2.new(1, 0.5)
+    btnFechar.ZIndex      = 63
+    UITheme.StyleCloseButton(btnFechar, 34)
 
     btnFechar.Activated:Connect(function()
         notificarTutorialVisto()
@@ -426,69 +362,74 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
     end)
 
     -- Título do slide
-    tituloTutorial = Instance.new("TextLabel", menuTutorial)
-    tituloTutorial.Size               = UDim2.new(0.68, 0, 0, 36)
-    tituloTutorial.Position           = UDim2.new(0.5, 6, 0, 12)
-    tituloTutorial.AnchorPoint        = Vector2.new(0.5, 0)
+    tituloTutorial = Instance.new("TextLabel", header)
+    tituloTutorial.Size                   = UDim2.new(1, -124, 0, 30)
+    tituloTutorial.Position               = UDim2.new(0, 72, 0, 8)
     tituloTutorial.BackgroundTransparency = 1
-    tituloTutorial.TextColor3         = ACENTO
-    tituloTutorial.Font               = Enum.Font.GothamBlack
-    tituloTutorial.TextScaled         = true
-    tituloTutorial.ZIndex             = 61
-    Instance.new("UITextSizeConstraint", tituloTutorial).MaxTextSize = 24
+    tituloTutorial.TextColor3             = C.Ink
+    tituloTutorial.Font                   = F.Title
+    tituloTutorial.TextScaled             = true
+    tituloTutorial.TextXAlignment         = Enum.TextXAlignment.Left
+    tituloTutorial.ZIndex                 = 62
+    Instance.new("UITextSizeConstraint", tituloTutorial).MaxTextSize = 23
 
-    indicadorSlide = Instance.new("TextLabel", menuTutorial)
-    indicadorSlide.Size               = UDim2.new(0.4, 0, 0, 16)
-    indicadorSlide.Position           = UDim2.new(0.5, 6, 0, 48)
-    indicadorSlide.AnchorPoint        = Vector2.new(0.5, 0)
+    indicadorSlide = Instance.new("TextLabel", header)
+    indicadorSlide.Size                   = UDim2.new(0.4, 0, 0, 16)
+    indicadorSlide.Position               = UDim2.new(0, 72, 0, 39)
     indicadorSlide.BackgroundTransparency = 1
-    indicadorSlide.TextColor3         = TEXTO_SEC
-    indicadorSlide.Font               = Enum.Font.GothamBold
-    indicadorSlide.TextSize           = 12
-    indicadorSlide.Text               = "1 / 6"
-    indicadorSlide.ZIndex             = 61
+    indicadorSlide.TextColor3             = C.InkMuted
+    indicadorSlide.Font                   = F.Compact
+    indicadorSlide.TextSize               = 12
+    indicadorSlide.TextXAlignment         = Enum.TextXAlignment.Left
+    indicadorSlide.Text                   = "1 / 6"
+    indicadorSlide.ZIndex                 = 62
 
-    -- Imagem do slide
+    -- Imagem do slide (bordas pontudas)
     imgTutorial = Instance.new("ImageLabel", menuTutorial)
-    imgTutorial.Size             = UDim2.new(0.86, 0, 0.36, 0)
-    imgTutorial.Position         = UDim2.new(0.5, 0, 0.145, 0)
-    imgTutorial.AnchorPoint      = Vector2.new(0.5, 0)
-    imgTutorial.BackgroundColor3 = Color3.fromRGB(40, 40, 52)
-    imgTutorial.ScaleType        = Enum.ScaleType.Fit
-    imgTutorial.ZIndex           = 61
-    Instance.new("UICorner", imgTutorial).CornerRadius = UDim.new(0, 10)
+    imgTutorial.Size                   = UDim2.new(0.88, 0, 0.30, 0)
+    imgTutorial.Position               = UDim2.new(0.5, 0, 0, 72)
+    imgTutorial.AnchorPoint            = Vector2.new(0.5, 0)
+    imgTutorial.BackgroundColor3       = C.Card
+    imgTutorial.BackgroundTransparency = 0.08
+    imgTutorial.BorderSizePixel        = 0
+    imgTutorial.ScaleType              = Enum.ScaleType.Fit
+    imgTutorial.ZIndex                 = 61
+    UITheme.AddBorder(imgTutorial, 2.5, C.Border, 0)
 
-    -- Texto do slide
-    textoTutorial = Instance.new("TextLabel", menuTutorial)
-    textoTutorial.Size               = UDim2.new(0.88, 0, 0.26, 0)
-    textoTutorial.Position           = UDim2.new(0.5, 0, 0.535, 0)
-    textoTutorial.AnchorPoint        = Vector2.new(0.5, 0)
+    -- Texto do slide dentro de uma caixa de papel limpa sem sobrepor botões no mobile landscape
+    local caixaTexto = Instance.new("Frame", menuTutorial)
+    caixaTexto.Size        = UDim2.new(0.88, 0, 0.28, 0)
+    caixaTexto.Position    = UDim2.new(0.5, 0, 0.48, 0)
+    caixaTexto.AnchorPoint = Vector2.new(0.5, 0)
+    caixaTexto.ZIndex      = 61
+    UITheme.ApplyCard(caixaTexto, { bg = C.Card, transparency = 0.08, borderThickness = 2 })
+
+    local padTxt = Instance.new("UIPadding", caixaTexto)
+    padTxt.PaddingTop = UDim.new(0, 6)
+    padTxt.PaddingBottom = UDim.new(0, 6)
+    padTxt.PaddingLeft = UDim.new(0, 10)
+    padTxt.PaddingRight = UDim.new(0, 10)
+
+    textoTutorial = Instance.new("TextLabel", caixaTexto)
+    textoTutorial.Size                   = UDim2.new(1, 0, 1, 0)
     textoTutorial.BackgroundTransparency = 1
-    textoTutorial.TextColor3         = TEXTO_PRIM
-    textoTutorial.Font               = Enum.Font.GothamMedium
-    textoTutorial.TextScaled         = false
-    textoTutorial.TextSize           = 17
-    textoTutorial.TextWrapped        = true
-    textoTutorial.ZIndex             = 61
+    textoTutorial.TextColor3             = C.Ink
+    textoTutorial.Font                   = F.Body
+    textoTutorial.TextScaled             = true
+    textoTutorial.TextWrapped            = true
+    textoTutorial.ZIndex                 = 62
+    Instance.new("UITextSizeConstraint", textoTutorial).MaxTextSize = 17
 
     -- Botão opcional para abrir a Partida Tutorial Interativa a partir dos slides
     btnInterativoSlide = Instance.new("TextButton", menuTutorial)
-    btnInterativoSlide.Name = "BtnPartidaInterativaSlide"
-    btnInterativoSlide.Size = UDim2.new(0.62, 0, 0, 32)
-    btnInterativoSlide.Position = UDim2.new(0.5, 0, 1, -94)
+    btnInterativoSlide.Name        = "BtnPartidaInterativaSlide"
+    btnInterativoSlide.Size        = UDim2.new(0.68, 0, 0, 34)
+    btnInterativoSlide.Position    = UDim2.new(0.5, 0, 1, -98)
     btnInterativoSlide.AnchorPoint = Vector2.new(0.5, 0)
-    btnInterativoSlide.BackgroundColor3 = BG_PAINEL
-    btnInterativoSlide.Text = "🎮 FAZER PARTIDA TUTORIAL INTERATIVA"
-    btnInterativoSlide.TextColor3 = OURO_VIVO
-    btnInterativoSlide.Font = Enum.Font.GothamBold
-    btnInterativoSlide.TextSize = 12
-    btnInterativoSlide.AutoButtonColor = true
-    btnInterativoSlide.ZIndex = 62
-    Instance.new("UICorner", btnInterativoSlide).CornerRadius = UDim.new(1, 0)
-    local strokeInt = Instance.new("UIStroke", btnInterativoSlide)
-    strokeInt.Color = ACENTO
-    strokeInt.Thickness = 1.2
-    strokeInt.Transparency = 0.25
+    btnInterativoSlide.Text        = "FAZER PARTIDA TUTORIAL INTERATIVA"
+    btnInterativoSlide.TextSize    = 13
+    btnInterativoSlide.ZIndex      = 62
+    UITheme.StyleButton(btnInterativoSlide, "gold", { transparency = 0.06, borderThickness = 2 })
 
     btnInterativoSlide.Activated:Connect(function()
         TutorialUI.Mostrar(false)
@@ -500,39 +441,31 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
 
     -- Botão ANTERIOR
     btnAnteriorTut = Instance.new("TextButton", menuTutorial)
-    btnAnteriorTut.Name            = "BtnAnterior"
-    btnAnteriorTut.Size            = UDim2.new(0.36, 0, 0, 42)
-    btnAnteriorTut.Position        = UDim2.new(0.06, 0, 1, -52)
-    btnAnteriorTut.AnchorPoint     = Vector2.new(0, 0)
-    btnAnteriorTut.BackgroundColor3 = BG_PAINEL
-    btnAnteriorTut.Text            = "< ANTERIOR"
-    btnAnteriorTut.TextColor3      = TEXTO_PRIM
-    btnAnteriorTut.Font            = Enum.Font.GothamBold
-    btnAnteriorTut.TextScaled      = false
-    btnAnteriorTut.TextSize        = 13
-    btnAnteriorTut.AutoButtonColor = true
-    btnAnteriorTut.ZIndex          = 62
-    Instance.new("UICorner", btnAnteriorTut).CornerRadius = UDim.new(0.5, 0)
+    btnAnteriorTut.Name        = "BtnAnterior"
+    btnAnteriorTut.Size        = UDim2.new(0.36, 0, 0, 42)
+    btnAnteriorTut.Position    = UDim2.new(0.06, 0, 1, -54)
+    btnAnteriorTut.AnchorPoint = Vector2.new(0, 0)
+    btnAnteriorTut.Text        = "< ANTERIOR"
+    btnAnteriorTut.TextScaled  = false
+    btnAnteriorTut.TextSize    = 14
+    btnAnteriorTut.ZIndex      = 62
+    UITheme.StyleButton(btnAnteriorTut, "neutral", { transparency = 0.08, borderThickness = 2 })
 
     -- Botão central no último slide: Testar na Mesa Solo (MesaPvE_Solo)
     btnTestarSoloSlide = Instance.new("TextButton", menuTutorial)
-    btnTestarSoloSlide.Name            = "BtnTestarMesaSolo"
-    btnTestarSoloSlide.Size            = UDim2.new(0.38, 0, 0, 42)
-    btnTestarSoloSlide.Position        = UDim2.new(0.5, 0, 1, -52)
-    btnTestarSoloSlide.AnchorPoint     = Vector2.new(0.5, 0)
-    btnTestarSoloSlide.BackgroundColor3 = VERDE
-    btnTestarSoloSlide.Text            = "🤖 TESTAR NA MESA SOLO"
-    btnTestarSoloSlide.TextColor3      = TEXTO_PRIM
-    btnTestarSoloSlide.Font            = Enum.Font.GothamBlack
-    btnTestarSoloSlide.TextScaled      = true
-    btnTestarSoloSlide.AutoButtonColor = true
-    btnTestarSoloSlide.Visible         = false
-    btnTestarSoloSlide.ZIndex          = 62
-    Instance.new("UICorner", btnTestarSoloSlide).CornerRadius = UDim.new(0.5, 0)
+    btnTestarSoloSlide.Name        = "BtnTestarMesaSolo"
+    btnTestarSoloSlide.Size        = UDim2.new(0.38, 0, 0, 42)
+    btnTestarSoloSlide.Position    = UDim2.new(0.5, 0, 1, -54)
+    btnTestarSoloSlide.AnchorPoint = Vector2.new(0.5, 0)
+    btnTestarSoloSlide.Text        = "TESTAR NA MESA SOLO"
+    btnTestarSoloSlide.TextScaled  = true
+    btnTestarSoloSlide.Visible     = false
+    btnTestarSoloSlide.ZIndex      = 62
+    UITheme.StyleButton(btnTestarSoloSlide, "green", { transparency = 0.04, borderThickness = 2 })
     local padSolo = Instance.new("UIPadding", btnTestarSoloSlide)
-    padSolo.PaddingLeft = UDim.new(0, 10)
-    padSolo.PaddingRight = UDim.new(0, 10)
-    Instance.new("UITextSizeConstraint", btnTestarSoloSlide).MaxTextSize = 13
+    padSolo.PaddingLeft = UDim.new(0, 8)
+    padSolo.PaddingRight = UDim.new(0, 8)
+    Instance.new("UITextSizeConstraint", btnTestarSoloSlide).MaxTextSize = 14
 
     btnTestarSoloSlide.Activated:Connect(function()
         notificarTutorialVisto()
@@ -544,19 +477,15 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
 
     -- Botão PRÓXIMO / FECHAR
     btnProximoTut = Instance.new("TextButton", menuTutorial)
-    btnProximoTut.Name            = "BtnProximo"
-    btnProximoTut.Size            = UDim2.new(0.36, 0, 0, 42)
-    btnProximoTut.Position        = UDim2.new(0.58, 0, 1, -52)
-    btnProximoTut.AnchorPoint     = Vector2.new(0, 0)
-    btnProximoTut.BackgroundColor3 = VERDE
-    btnProximoTut.Text            = "PRÓXIMO >"
-    btnProximoTut.TextColor3      = TEXTO_PRIM
-    btnProximoTut.Font            = Enum.Font.GothamBold
-    btnProximoTut.TextScaled      = false
-    btnProximoTut.TextSize        = 13
-    btnProximoTut.AutoButtonColor = true
-    btnProximoTut.ZIndex          = 62
-    Instance.new("UICorner", btnProximoTut).CornerRadius = UDim.new(0.5, 0)
+    btnProximoTut.Name        = "BtnProximo"
+    btnProximoTut.Size        = UDim2.new(0.36, 0, 0, 42)
+    btnProximoTut.Position    = UDim2.new(0.58, 0, 1, -54)
+    btnProximoTut.AnchorPoint = Vector2.new(0, 0)
+    btnProximoTut.Text        = "PRÓXIMO >"
+    btnProximoTut.TextScaled  = false
+    btnProximoTut.TextSize    = 14
+    btnProximoTut.ZIndex      = 62
+    UITheme.StyleButton(btnProximoTut, "green", { transparency = 0.04, borderThickness = 2 })
 
     btnAnteriorTut.Activated:Connect(function()
         if slideAtualTutorial > 1 then
@@ -576,11 +505,15 @@ function TutorialUI.Inicializar(pai, containerMenu, callbacks)
     end)
 end
 
-function TutorialUI.MostrarBoasVindas(ehReabertura)
-    if not backdropBoasVindas or estaSentado then return end
-    if menuTutorial then menuTutorial.Visible = false end
+local function atualizarTextosBoasVindas()
+    if btnAprenderBoasVindas then
+        btnAprenderBoasVindas.Text = tutorialJaConcluido
+            and "REFAZER TUTORIAL (1 MIN)"
+            or "APRENDER EM 1 MIN (+60 PTS)"
+    end
 
-    if ehReabertura then
+    if not tituloBoasVindas or not textoBoasVindas then return end
+    if reaberturaAtual then
         tituloBoasVindas.Text = "QUIOSQUE DO TUTORIAL"
         textoBoasVindas.Text = "Oi de novo! Quer treinar na partida guiada contra bots, revisar os slides de regras ou ir direto para a Mesa Solo?"
         if btnPularBoasVindas then
@@ -588,14 +521,30 @@ function TutorialUI.MostrarBoasVindas(ehReabertura)
         end
     else
         tituloBoasVindas.Text = "GOSTARIA DE APRENDER A JOGAR?"
-        textoBoasVindas.Text = "Oi! Eu sou a guia do Truco Paulista.\n\nQuer fazer uma partida rápida guiada contra bots para aprender Manilhas, TRUCO e SEIS em 1 minuto?"
+        textoBoasVindas.Text = tutorialJaConcluido
+            and "Oi! Eu sou a guia do Truco Paulista.\n\nQuer fazer uma partida rápida guiada contra bots para treinar Manilhas, TRUCO e SEIS em 1 minuto?"
+            or "Oi! Eu sou a guia do Truco Paulista.\n\nAprenda Manilhas, TRUCO e SEIS em 1 minuto e ganhe +60 Pontos!"
         if btnPularBoasVindas then
             btnPularBoasVindas.Text = "Pular Tutorial (Já sei jogar)"
         end
     end
+end
+
+function TutorialUI.DefinirTutorialConcluido(concluido)
+    tutorialJaConcluido = (concluido == true)
+    atualizarTextosBoasVindas()
+end
+
+function TutorialUI.MostrarBoasVindas(ehReabertura)
+    if not backdropBoasVindas or estaSentado then return end
+    if menuTutorial then menuTutorial.Visible = false end
+
+    reaberturaAtual = (ehReabertura == true)
+    atualizarTextosBoasVindas()
 
     backdropBoasVindas.Visible = true
     if retratoBoasVindas then
+        retratoBoasVindas:DefinirAtivo(true)
         retratoBoasVindas:PulsarFala()
     end
 end
@@ -603,6 +552,9 @@ end
 function TutorialUI.FecharBoasVindas(marcarVisto)
     if backdropBoasVindas then
         backdropBoasVindas.Visible = false
+    end
+    if retratoBoasVindas then
+        retratoBoasVindas:DefinirAtivo(false)
     end
     if marcarVisto then
         notificarTutorialVisto()
@@ -626,8 +578,14 @@ function TutorialUI.Mostrar(abrir)
         slideAtualTutorial = 1
         atualizarSlideTutorial()
         menuTutorial.Visible = true
+        if retratoSlide then
+            retratoSlide:DefinirAtivo(true)
+        end
     else
         menuTutorial.Visible = false
+        if retratoSlide then
+            retratoSlide:DefinirAtivo(false)
+        end
     end
 end
 

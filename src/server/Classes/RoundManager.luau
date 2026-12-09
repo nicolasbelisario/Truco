@@ -2,6 +2,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GerenciadorBaralho = require(script.Parent.Parent.Utils:WaitForChild("DeckManager"))
 local GerenciadorRegras = require(script.Parent.Parent.Utils:WaitForChild("RuleManager"))
 local EventBroadcaster = require(script.Parent:WaitForChild("EventBroadcaster"))
+local AnalyticsManager = require(script.Parent.Parent.Analytics:WaitForChild("AnalyticsManager"))
+local GameRulesConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("GameRulesConfig"))
+local BotBrain = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Utils"):WaitForChild("BotBrain"))
 
 local RoundManager = {}
 RoundManager.__index = RoundManager
@@ -25,6 +28,8 @@ end
 function RoundManager:ResetarEstado()
     self.IDRodada = (self.IDRodada or 0) + 1
     self.CorteFoiRealizado = false
+    self.AvaliandoQueda = false
+    self.EhMaoDeFerro = false
     self.EquipeMaoDeOnze = nil
     self.BaralhoAtual = {}
     self.CartasNaMesa = {}
@@ -34,7 +39,10 @@ function RoundManager:ResetarEstado()
     self.ValorRodada = 1
     self.IndexDistribuidor = 1
     self.IndexTurnoAtual = 1
+    self.TurnoToken = (self.TurnoToken or 0) + 1
+    self.AfkConsecutivos = {}
     self.MaosJogadores = {} 
+    self.MapaTokensMaoDeFerro = {}
 end
 
 --[[
@@ -46,12 +54,15 @@ function RoundManager:IniciarNovaRodada()
     local ctx = self.Ctx
     self.IDRodada = (self.IDRodada or 0) + 1
     self.CorteFoiRealizado = false
+    self.AvaliandoQueda = false
+    self.EhMaoDeFerro = false
     self.EquipeMaoDeOnze = nil
     self.QuedasGanhas = { TeamA = 0, TeamB = 0 }
     self.HistoricoQuedas = {}
     self.CartasNaMesa = {}
     self.ValorRodada = 1
     self.MaosJogadores = {}
+    self.MapaTokensMaoDeFerro = {}
     
     ctx.TrucoHandler:Resetar()
     
@@ -96,11 +107,18 @@ end
 function RoundManager:CortarBaralho(jogador, quantidade)
     local ctx = self.Ctx
     if ctx.Estado ~= "CUTTING" or self.CorteFoiRealizado then return end
+    if type(quantidade) ~= "number" or quantidade ~= quantidade or math.abs(quantidade) == math.huge then
+        return
+    end
+    local qtdInt = math.floor(quantidade)
+    if qtdInt ~= quantidade or qtdInt < 1 or qtdInt > 3 then
+        return
+    end
     
     local papeis = self:ObterPapeis()
     if ctx:ObterJogadorPorCadeira(papeis.Corte) == jogador then
         self.CorteFoiRealizado = true
-        GerenciadorBaralho.Cortar(self.BaralhoAtual, quantidade)
+        GerenciadorBaralho.Cortar(self.BaralhoAtual, qtdInt)
         self:DistribuirCartas()
     end
 end
@@ -156,13 +174,47 @@ function RoundManager:AvancarTurno()
     local jogadorVez = ctx.Assentos["Cadeira"..self.IndexTurnoAtual]
     if not jogadorVez then return end
     
+    self.TurnoToken = (self.TurnoToken or 0) + 1
+    local meuTurnoToken = self.TurnoToken
+    local idRodadaAtual = self.IDRodada
     local nomeVez = ctx:EBot(jogadorVez) and jogadorVez.Nome or jogadorVez.Name
     local numRodada = #self.HistoricoQuedas + 1
     
     EventBroadcaster.AtualizarTurno(ctx:ObterHumanos(), nomeVez, numRodada)
     
     if ctx:EBot(jogadorVez) then 
-        jogadorVez:JogarTurno(numRodada, self.ViraAtual, self.CartasNaMesa, self.ValorRodada, ctx.TrucoHandler.Estado.ValorAtual) 
+        jogadorVez:JogarTurno(numRodada, self.ViraAtual, self.CartasNaMesa, self.ValorRodada, ctx.TrucoHandler.Estado.ValorAtual, meuTurnoToken) 
+    else
+        local limiteTurno = (GameRulesConfig.Tempos and GameRulesConfig.Tempos.LimiteJogadaTurno) or 25
+        task.delay(limiteTurno, function()
+            if self.IDRodada ~= idRodadaAtual or self.TurnoToken ~= meuTurnoToken then return end
+            if ctx.Estado ~= "PLAYING" or self.AvaliandoQueda then return end
+            if ctx.TrucoHandler and ctx.TrucoHandler.Estado.AguardandoResposta then return end
+            if ctx.Assentos["Cadeira"..self.IndexTurnoAtual] ~= jogadorVez then return end
+
+            local mao = self.MaosJogadores[jogadorVez]
+            if not mao or #mao == 0 then return end
+
+            -- Escolhe a carta válida mais fraca para auto-jogada AFK
+            local menorCarta = mao[1]
+            local menorForca = math.huge
+            for _, c in ipairs(mao) do
+                local f = BotBrain.CalcularForca(c, self.ViraAtual and self.ViraAtual.Value)
+                if f < menorForca then
+                    menorForca = f
+                    menorCarta = c
+                end
+            end
+
+            self.AfkConsecutivos[jogadorVez] = (self.AfkConsecutivos[jogadorVez] or 0) + 1
+            local qtdAfk = self.AfkConsecutivos[jogadorVez]
+            EventBroadcaster.ParaJogador(jogadorVez, "UPDATE_STATUS", "Tempo esgotado! Jogada automática realizada.", ctx.VerificarBot)
+            self:JogarCarta(jogadorVez, menorCarta.idUnico, false, "Padrao", true)
+
+            if qtdAfk >= 2 and ctx.TratarJogadorAFK and ctx:ObterNomeAssentoDoJogador(jogadorVez) then
+                ctx:TratarJogadorAFK(jogadorVez)
+            end
+        end)
     end
 end
 
@@ -175,18 +227,34 @@ end
     @param escondida boolean: Se o jogador decidiu jogar a carta virada para baixo.
     @param skinUsada string: A skin cosmética equipada pelo jogador.
 ]]
-function RoundManager:JogarCarta(jogador, cardId, escondida, skinUsada)
+function RoundManager:JogarCarta(jogador, cardId, escondida, skinUsada, porTimeoutAFK)
     local ctx = self.Ctx
     if ctx.TrucoHandler.Estado.AguardandoResposta or ctx.Estado ~= "PLAYING" then return end
+    if self.AvaliandoQueda or #self.CartasNaMesa >= 4 then return end
+    if type(cardId) ~= "string" or #cardId == 0 or #cardId > 24 then return end
+    local ehEscondida = (escondida == true)
     
     local jogadorVez = ctx.Assentos["Cadeira"..self.IndexTurnoAtual]
     if jogadorVez ~= jogador then return end 
+    if not porTimeoutAFK and not ctx:EBot(jogador) then
+        self.AfkConsecutivos[jogador] = 0
+    end
+    self.TurnoToken = (self.TurnoToken or 0) + 1 
 
     local cartaJogada = nil
+    local idReal = cardId
+    if self.EhMaoDeFerro and self.MapaTokensMaoDeFerro and self.MapaTokensMaoDeFerro[jogador] then
+        local realPorToken = self.MapaTokensMaoDeFerro[jogador][cardId]
+        if realPorToken then
+            idReal = realPorToken
+            self.MapaTokensMaoDeFerro[jogador][cardId] = nil
+        end
+    end
+
     local maoServidor = self.MaosJogadores[jogador]
     if maoServidor then
         for i, c in ipairs(maoServidor) do
-            if c.idUnico == cardId then
+            if c.idUnico == idReal then
                 cartaJogada = table.remove(maoServidor, i)
                 break
             end
@@ -194,12 +262,12 @@ function RoundManager:JogarCarta(jogador, cardId, escondida, skinUsada)
     end
 
     if not cartaJogada then
-        warn("ANTICHEAT: O jogador " .. (jogador.Name or "Bot") .. " enviou uma carta inválida: " .. cardId)
+        warn("ANTICHEAT: O jogador " .. tostring(jogador.Name or "Bot") .. " enviou uma carta inválida: " .. tostring(cardId))
         return
     end
 
     local numRodada = #self.HistoricoQuedas + 1
-    if numRodada == 1 then escondida = false end 
+    if numRodada == 1 or self.EhMaoDeFerro then ehEscondida = false end 
     
     -- Insere o objeto da carta completo na mesa, com informações adicionais
     table.insert(self.CartasNaMesa, {
@@ -209,17 +277,31 @@ function RoundManager:JogarCarta(jogador, cardId, escondida, skinUsada)
         Suit = cartaJogada.Suit,
         Strength = cartaJogada.Strength,
         ManilhaStrength = cartaJogada.ManilhaStrength,
-        IsHidden = escondida, 
+        IsHidden = ehEscondida, 
         Skin = skinUsada 
     })
     
     local nomeExibicao = ctx:EBot(jogador) and jogador.Nome or jogador.Name 
-    EventBroadcaster.CartaJogada(ctx:ObterHumanos(), nomeExibicao, cartaJogada.Value, cartaJogada.Suit, escondida, skinUsada)
+    -- Segurança: nunca vazar Value/Suit reais ao cliente quando carta é jogada coberta (RN-35)
+    local valorTransmitido = ehEscondida and nil or cartaJogada.Value
+    local naipeTransmitido = ehEscondida and nil or cartaJogada.Suit
+    EventBroadcaster.CartaJogada(ctx:ObterHumanos(), nomeExibicao, valorTransmitido, naipeTransmitido, ehEscondida, skinUsada)
+
+    if not porTimeoutAFK and not ctx:EBot(jogador) then
+        AnalyticsManager.RegistrarPassoOnboarding(jogador, 6, "FirstCardPlayed")
+        if ctx.FunnelSessaoPorJogador and ctx.FunnelSessaoPorJogador[jogador] then
+            AnalyticsManager.RegistrarPassoFunil(jogador, "MatchFlow", ctx.FunnelSessaoPorJogador[jogador], 3, "FirstCardPlayed")
+        end
+    end
     
     if #self.CartasNaMesa >= 4 then
+        self.AvaliandoQueda = true
         local idRodadaAtual = self.IDRodada
         task.wait(1.5)
-        if self.IDRodada ~= idRodadaAtual or ctx.Estado ~= "PLAYING" then return end
+        if self.IDRodada ~= idRodadaAtual or ctx.Estado ~= "PLAYING" then
+            self.AvaliandoQueda = false
+            return
+        end
         self:AvaliarQueda()
     else
         self.IndexTurnoAtual = (self.IndexTurnoAtual - 2) % 4 + 1
@@ -253,6 +335,7 @@ function RoundManager:AvaliarQueda()
     end
     
     self.CartasNaMesa = {} 
+    self.AvaliandoQueda = false
     
     EventBroadcaster.ParaTodos(ctx.Assentos, "CLEAR_TABLE", {
         TeamA = self.QuedasGanhas.TeamA,
@@ -264,24 +347,27 @@ function RoundManager:AvaliarQueda()
     local vencedorMao = nil
     local q1, q2, q3 = self.HistoricoQuedas[1], self.HistoricoQuedas[2], self.HistoricoQuedas[3]
     
-    -- Lógica para determinar o vencedor da mão (melhor de 3 quedas)
+    -- Lógica canônica para determinar o vencedor da mão (RN-20: melhor de 3 quedas + Canga)
     if self.QuedasGanhas.TeamA >= 2 then
         vencedorMao = "A"
     elseif self.QuedasGanhas.TeamB >= 2 then
         vencedorMao = "B"
     elseif q1 == "DRAW" then
-        if q2 == "A" then vencedorMao = "A"
-        elseif q2 == "B" then vencedorMao = "B"
-        elseif q2 == "DRAW" then
-            if q3 == "A" then vencedorMao = "A"
-            elseif q3 == "B" then vencedorMao = "B"
-            elseif q3 == "DRAW" then vencedorMao = "DRAW" end
+        if q2 == "A" or q2 == "B" then
+            vencedorMao = q2
+        elseif q2 == "DRAW" and q3 ~= nil then
+            vencedorMao = q3 -- "A", "B" ou "DRAW"
         end
-    elseif (q1 == "A" and q2 == "B" and q3 == "A") or (q1=="A" and q2=="DRAW" and (q3=="A" or q3=="DRAW")) then
-        vencedorMao = "A"
-    elseif (q1 == "B" and q2 == "A" and q3 == "B") or (q1=="B" and q2=="DRAW" and (q3=="B" or q3=="DRAW")) then
-		vencedorMao = "B"
-	end
+    elseif q1 == "A" or q1 == "B" then
+        -- Quem venceu a 1ª leva se a 2ª empatar (encerra já na 2ª) ou se a 3ª empatar
+        if q2 == "DRAW" or q3 == "DRAW" then
+            vencedorMao = q1
+        end
+    end
+
+    if not vencedorMao and #self.HistoricoQuedas >= 3 then
+        vencedorMao = (q1 == "A" or q1 == "B") and q1 or "DRAW"
+    end
     
     if vencedorMao then 
         ctx:FinalizarMao(vencedorMao, self.ValorRodada)
@@ -354,7 +440,14 @@ function RoundManager:IniciarMaoDeOnze(equipeOnze)
         end
     end
 
-    -- Para cada jogador humano, envia suas cartas e a vira + tela de decisão
+    -- Para cada jogador humano da equipe com 11, envia suas cartas e a vira + tela de decisão;
+    -- aos adversários humanos, envia status de espera explícito (ELEVEN_DECISION).
+    for _, p in pairs(ctx.Assentos) do
+        if not ctx:EBot(p) and ctx:ObterEquipe(p) ~= equipeOnze then
+            EventBroadcaster.ParaJogador(p, "ELEVEN_DECISION", 0, ctx.VerificarBot)
+        end
+    end
+
     for _, jogador in ipairs(equipeDecisao) do
         local parceiro = ctx:ObterParceiro(jogador)
         local maoParceiro = self.MaosJogadores[parceiro]
@@ -376,6 +469,7 @@ function RoundManager:IniciarMaoDeOnze(equipeOnze)
                         jogador:DecidirMaoDeOnze(maoParceiro)
                     end
                 end)
+                break
             end
         end
     else
@@ -404,12 +498,14 @@ end
 function RoundManager:DecidirMaoDeOnze(jogador, decisao)
     local ctx = self.Ctx
     if ctx.Estado ~= "ELEVEN_DECISION" then return end
+    if self.EquipeMaoDeOnze == nil then return end
 
     local equipeJogador = ctx:ObterEquipe(jogador)
-    if self.EquipeMaoDeOnze and equipeJogador ~= self.EquipeMaoDeOnze then return end
+    if not equipeJogador or equipeJogador ~= self.EquipeMaoDeOnze then return end
     if decisao ~= "CORRER" and decisao ~= "JOGAR" then return end
 
     self.EquipeMaoDeOnze = nil
+    ctx.Estado = (decisao == "CORRER") and "SCORING" or "DEALING"
     EventBroadcaster.ParaTodos(ctx.Assentos, "HIDE_ELEVEN_DECISION", nil, ctx.VerificarBot)
 
     local equipeOponente = (equipeJogador == "A") and "B" or "A"
@@ -430,7 +526,9 @@ end
 function RoundManager:IniciarMaoDeFerro()
     local ctx = self.Ctx
     self:limparParaNovaRodada(3) -- Limpa o estado e já define que a mão vale 3
+    self.EhMaoDeFerro = true
     ctx.TrucoHandler:SetTrucoAtivo(false) -- Desativa Truco na Mão de Ferro
+    EventBroadcaster.ParaTodos(ctx.Assentos, "IRON_HAND_STARTED", 0, ctx.VerificarBot)
 
     self:prepararBaralhoEDistribuirInternamente()
     self:iniciarTurnosPosDistribuicao()
@@ -445,12 +543,15 @@ end
 function RoundManager:limparParaNovaRodada(valor)
     self.IDRodada = (self.IDRodada or 0) + 1
     self.CorteFoiRealizado = false
+    self.AvaliandoQueda = false
+    self.EhMaoDeFerro = false
     self.EquipeMaoDeOnze = nil
     self.QuedasGanhas = { TeamA = 0, TeamB = 0 }
     self.HistoricoQuedas = {}
     self.CartasNaMesa = {}
     self.ValorRodada = valor or 1
     self.MaosJogadores = {}
+    self.MapaTokensMaoDeFerro = {}
     
     self.Ctx.TrucoHandler:Resetar()
     EventBroadcaster.ParaTodos(self.Ctx.Assentos, "UPDATE_ROUND_VALUE", self.ValorRodada, self.Ctx.VerificarBot)
@@ -476,6 +577,9 @@ function RoundManager:prepararBaralhoEDistribuirInternamente()
         local jogador = ctx.Assentos[nomeAssento]
         local mao = {table.remove(self.BaralhoAtual, 1), table.remove(self.BaralhoAtual, 1), table.remove(self.BaralhoAtual, 1)}
         self.MaosJogadores[jogador] = mao
+        if ctx:EBot(jogador) then
+            jogador:ReceberMao(mao, self.ViraAtual)
+        end
     end
 end
 
@@ -494,13 +598,25 @@ function RoundManager:iniciarTurnosPosDistribuicao()
         if ctx:EBot(jogador) then 
             jogador:ReceberMao(mao, self.ViraAtual)
         elseif jogador then 
-            EventBroadcaster.DistribuirCartas(jogador, mao, self.ViraAtual, nomeParceiro)
+            if self.EhMaoDeFerro then
+                local tokensCliente = {}
+                local mapaJogador = {}
+                for idx, cartaReal in ipairs(mao) do
+                    local token = "HIDDEN_" .. tostring(idx)
+                    mapaJogador[token] = cartaReal.idUnico
+                    table.insert(tokensCliente, { idUnico = token, Oculta = true })
+                end
+                self.MapaTokensMaoDeFerro[jogador] = mapaJogador
+                EventBroadcaster.DistribuirCartas(jogador, tokensCliente, self.ViraAtual, nomeParceiro, true)
+            else
+                EventBroadcaster.DistribuirCartas(jogador, mao, self.ViraAtual, nomeParceiro, false)
+            end
         end
     end
     
     local idRodadaAtual = self.IDRodada
     task.wait(1)
-    if self.IDRodada ~= idRodadaAtual then return end
+    if self.IDRodada ~= idRodadaAtual or ctx.Estado ~= "DEALING" then return end
     ctx.Estado = "PLAYING"
     if ctx.AtualizarEstadoVisualMesa then ctx:AtualizarEstadoVisualMesa() end
     local papeis = self:ObterPapeis()

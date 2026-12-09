@@ -1,26 +1,17 @@
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService      = game:GetService("TweenService")
+local SocialService     = game:GetService("SocialService")
+local GuiService        = game:GetService("GuiService")
 
 local Eventos = ReplicatedStorage:WaitForChild("Events")
+local UITheme = require(script.Parent:WaitForChild("UITheme"))
+local CameraManager = require(script.Parent:WaitForChild("CameraManager"))
 
 local LobbyUI = {}
 
--- ==========================================
--- DESIGN SYSTEM
--- ==========================================
-local BG_ESCURO  = Color3.fromRGB(18, 18, 24)
-local BG_PAINEL  = Color3.fromRGB(28, 28, 36)
-local BG_BOTAO   = Color3.fromRGB(40, 40, 52)
-local ACENTO     = Color3.fromRGB(240, 160, 40)
-local VERDE      = Color3.fromRGB(39, 174, 96)
-local VERDE_HOV  = Color3.fromRGB(46, 204, 113)
-local VERMELHO   = Color3.fromRGB(200, 50, 50)
-local AZUL       = Color3.fromRGB(52, 152, 219)
-local ROXO       = Color3.fromRGB(155, 89, 182)
-local TEAL       = Color3.fromRGB(26, 188, 156)
-local TEXTO_PRIM = Color3.new(1, 1, 1)
-local TEXTO_SEC  = Color3.fromRGB(180, 180, 190)
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 local matchmakingEvent = nil
 local getRoomsDataFunc = nil
@@ -28,6 +19,13 @@ local getRoomsDataFunc = nil
 local barraLobby = nil
 local btnJogarAgora = nil
 local btnAbrirSalas = nil
+local btnConvidarAmigos = nil
+local painelEsperaMesa = nil
+local btnTrocarDupla = nil
+local btnCompletarBots = nil
+local btnConvidarMesa = nil
+local btnSairMesaEspera = nil
+local btnSairEspectador = nil
 local modalSalas = nil
 local listaSalasFrame = nil
 local lblStatusSalas = nil
@@ -36,6 +34,7 @@ local inputNomeSala = nil
 local bannerToast = nil
 local lblToast = nil
 local strokeToast = nil
+local faixaToast = nil
 local pillCodigoSala = nil
 local lblCodigoSala = nil
 
@@ -47,11 +46,11 @@ local buscandoQuickPlay = false
 local toastToken = 0
 
 local function corPorModo(sala)
-    if sala.Privada then return ACENTO end
-    if sala.Modo == "SOLO 1v3" then return AZUL end
-    if sala.Modo == "DUPLA 2v2" then return ROXO end
-    if sala.Modo == "TRIO 3v1" then return TEAL end
-    return VERDE
+    if sala.Privada then return C.Gold end
+    if sala.Modo == "SOLO 1v3" then return C.Blue end
+    if sala.Modo == "DUPLA 2v2" then return C.Purple end
+    if sala.Modo == "TRIO 3v1" then return C.Teal end
+    return C.Green
 end
 
 local function mostrarToast(mensagem, tipo)
@@ -59,23 +58,30 @@ local function mostrarToast(mensagem, tipo)
     toastToken += 1
     local meuToken = toastToken
 
-    local cor = ACENTO
+    local cor = C.Gold
     if tipo == "sucesso" then
-        cor = VERDE
+        cor = C.Green
     elseif tipo == "erro" then
-        cor = VERMELHO
+        cor = C.Red
     end
 
     lblToast.Text = tostring(mensagem or "")
-    strokeToast.Color = cor
+    strokeToast.Color = C.Border
+    if faixaToast then
+        faixaToast.BackgroundColor3 = cor
+        faixaToast.BackgroundTransparency = 0
+    end
     bannerToast.Visible = true
-    bannerToast.BackgroundTransparency = 0.08
+    bannerToast.BackgroundTransparency = 0.10
     lblToast.TextTransparency = 0
 
     task.delay(3.5, function()
         if toastToken ~= meuToken or not bannerToast then return end
         local t1 = TweenService:Create(bannerToast, TweenInfo.new(0.35), { BackgroundTransparency = 1 })
         local t2 = TweenService:Create(lblToast, TweenInfo.new(0.35), { TextTransparency = 1 })
+        if faixaToast then
+            TweenService:Create(faixaToast, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
+        end
         t1:Play()
         t2:Play()
         t1.Completed:Connect(function()
@@ -89,7 +95,7 @@ end
 function LobbyUI.ExibirCodigoPrivado(codigo)
     if not pillCodigoSala or not lblCodigoSala then return end
     if codigo and tostring(codigo) ~= "" then
-        lblCodigoSala.Text = "🔒 MESA PRIVADA • CÓDIGO: " .. tostring(codigo)
+        lblCodigoSala.Text = "MESA PRIVADA  |  CÓDIGO: " .. tostring(codigo)
         pillCodigoSala.Visible = true
     else
         pillCodigoSala.Visible = false
@@ -105,15 +111,14 @@ end
 local function atualizarVisualFiltros()
     for chave, btn in pairs(botoesFiltro) do
         local ativo = (chave == filtroAtual)
-        btn.BackgroundColor3 = ativo and ACENTO or BG_BOTAO
-        btn.TextColor3 = ativo and BG_ESCURO or TEXTO_PRIM
+        UITheme.SetButtonVariant(btn, ativo and "gold" or "neutral", ativo and 0.04 or 0.14)
     end
 end
 
 local function limparListaSalas()
     if not listaSalasFrame then return end
     for _, filho in ipairs(listaSalasFrame:GetChildren()) do
-        if not filho:IsA("UIListLayout") then
+        if not filho:IsA("UIListLayout") and not filho:IsA("UIPadding") then
             filho:Destroy()
         end
     end
@@ -141,106 +146,112 @@ local function renderizarSalas(lista)
 
             local row = Instance.new("Frame")
             row.Name = "Sala_" .. tostring(sala.Id)
-            row.Size = UDim2.new(1, -4, 0, 58)
-            row.BackgroundColor3 = BG_PAINEL
-            row.BorderSizePixel = 0
+            row.Size = UDim2.new(1, 0, 0, 62)
             row.LayoutOrder = idx
             row.ZIndex = 82
             row.Parent = listaSalasFrame
-            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
 
-            local stroke = Instance.new("UIStroke", row)
-            stroke.Thickness = 1
-            stroke.Color = sala.TemVaga and corModo or Color3.fromRGB(60, 60, 72)
-            stroke.Transparency = sala.TemVaga and 0.45 or 0.7
+            UITheme.ApplyCard(row, {
+                bg = (exibidas % 2 == 0) and C.CardAlt or C.Card,
+                transparency = 0.08,
+                borderThickness = 2,
+                borderColor = C.Border,
+                borderTransparency = sala.TemVaga and 0 or 0.35,
+            })
 
-            -- Badge lateral de modo
+            local faixaModo = Instance.new("Frame")
+            faixaModo.Name = "FaixaModo"
+            faixaModo.Size = UDim2.new(0, 6, 1, 0)
+            faixaModo.Position = UDim2.new(0, 0, 0, 0)
+            faixaModo.BackgroundColor3 = corModo
+            faixaModo.BorderSizePixel = 0
+            faixaModo.ZIndex = 83
+            faixaModo.Parent = row
+
+            local camVP = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X or 1280
+            local estreito = camVP < 480
+
             local badge = Instance.new("TextLabel")
             badge.Name = "BadgeModo"
-            badge.Size = UDim2.new(0, 104, 0, 26)
-            badge.Position = UDim2.new(0, 10, 0.5, 0)
+            badge.Size = UDim2.new(0, estreito and 68 or 92, 0, 26)
+            badge.Position = UDim2.new(0, 12, 0.5, 0)
             badge.AnchorPoint = Vector2.new(0, 0.5)
-            badge.BackgroundColor3 = corModo
-            badge.BackgroundTransparency = 0.15
             badge.Text = sala.ModoBadge or sala.Modo or "PVP 4P"
-            badge.TextColor3 = TEXTO_PRIM
-            badge.Font = Enum.Font.GothamBlack
-            badge.TextSize = 12
+            badge.TextScaled = true
             badge.ZIndex = 83
             badge.Parent = row
-            Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
+            UITheme.StyleBadge(badge, corModo, nil, 2)
+            Instance.new("UITextSizeConstraint", badge).MaxTextSize = 12
 
-            -- Nome da sala / mesa
+            local xInfo = estreito and 88 or 114
+            local larguraBotao = estreito and 78 or 94
+            local recuoDireito = xInfo + larguraBotao + 18
+
             local lblNome = Instance.new("TextLabel")
             lblNome.Name = "LblNome"
-            lblNome.Size = UDim2.new(1, -238, 0, 22)
-            lblNome.Position = UDim2.new(0, 124, 0, 8)
+            lblNome.Size = UDim2.new(1, -recuoDireito, 0, 22)
+            lblNome.Position = UDim2.new(0, xInfo, 0, 8)
             lblNome.BackgroundTransparency = 1
             lblNome.Text = sala.NomeExibicao or sala.Nome
-            lblNome.TextColor3 = TEXTO_PRIM
-            lblNome.Font = Enum.Font.GothamBold
-            lblNome.TextSize = 14
+            lblNome.TextColor3 = C.Ink
+            lblNome.Font = F.Title
+            lblNome.TextSize = estreito and 14 or 16
             lblNome.TextXAlignment = Enum.TextXAlignment.Left
             lblNome.TextTruncate = Enum.TextTruncate.AtEnd
             lblNome.ZIndex = 83
             lblNome.Parent = row
 
-            -- Status / Vagas / Placar ao vivo
+            -- Status / Vagas / Placar ao vivo (sem emojis)
             local subTexto = ""
-            local corSub = TEXTO_SEC
+            local corSub = C.InkMuted
             if sala.Estado == "WAITING" then
                 local livres = math.max(0, (sala.MaxJogadores or 4) - (sala.Ocupados or 0))
                 local sufixo = (livres == 1) and "1 vaga" or (tostring(livres) .. " vagas")
-                subTexto = string.format("🪑 %d/%d  •  %s", sala.Ocupados or 0, sala.MaxJogadores or 4, sufixo)
+                subTexto = string.format("%d/%d lugares  |  %s", sala.Ocupados or 0, sala.MaxJogadores or 4, sufixo)
                 if sala.Privada then
-                    subTexto = subTexto .. "  •  🔒 Privada"
-                    corSub = Color3.fromRGB(255, 210, 115)
+                    subTexto = subTexto .. "  |  Privada"
+                    corSub = C.GoldLip
                 elseif not sala.UsaBots and (sala.Humanos or 0) > 0 then
-                    corSub = Color3.fromRGB(130, 235, 165)
+                    corSub = C.GreenLip
                 end
             elseif sala.Estado == "COUNTDOWN" then
-                subTexto = "⏱️ Iniciando partida... (4/4)"
-                corSub = ACENTO
+                subTexto = "Iniciando partida... (4/4)"
+                corSub = C.GoldLip
             else
-                subTexto = string.format("🃏 Em jogo  •  Placar %d x %d", sala.PlacarA or 0, sala.PlacarB or 0)
+                subTexto = string.format("Em jogo  |  Placar %d x %d", sala.PlacarA or 0, sala.PlacarB or 0)
                 if (sala.BotsTemporarios or 0) > 0 then
-                    subTexto = subTexto .. "  •  🤖 Bot Sub"
+                    subTexto = subTexto .. "  |  Bot Sub"
                 end
-                corSub = Color3.fromRGB(240, 200, 120)
+                corSub = C.GoldLip
             end
 
             local lblSub = Instance.new("TextLabel")
             lblSub.Name = "LblSub"
-            lblSub.Size = UDim2.new(1, -238, 0, 18)
-            lblSub.Position = UDim2.new(0, 124, 0, 32)
+            lblSub.Size = UDim2.new(1, -recuoDireito, 0, 20)
+            lblSub.Position = UDim2.new(0, xInfo, 0, 33)
             lblSub.BackgroundTransparency = 1
             lblSub.Text = subTexto
             lblSub.TextColor3 = corSub
-            lblSub.Font = Enum.Font.GothamMedium
-            lblSub.TextSize = 12
+            lblSub.Font = F.Body
+            lblSub.TextSize = estreito and 12 or 13
             lblSub.TextXAlignment = Enum.TextXAlignment.Left
             lblSub.TextTruncate = Enum.TextTruncate.AtEnd
             lblSub.ZIndex = 83
             lblSub.Parent = row
 
-            -- Botão de ação
             local btnEntrar = Instance.new("TextButton")
             btnEntrar.Name = "BtnEntrar"
-            btnEntrar.Size = UDim2.new(0, 96, 0, 34)
+            btnEntrar.Size = UDim2.new(0, larguraBotao, 0, 36)
             btnEntrar.Position = UDim2.new(1, -10, 0.5, 0)
             btnEntrar.AnchorPoint = Vector2.new(1, 0.5)
-            btnEntrar.Font = Enum.Font.GothamBlack
-            btnEntrar.TextSize = 12
-            btnEntrar.TextColor3 = TEXTO_PRIM
+            btnEntrar.TextSize = estreito and 12 or 13
             btnEntrar.ZIndex = 84
             btnEntrar.Parent = row
-            Instance.new("UICorner", btnEntrar).CornerRadius = UDim.new(0, 8)
 
             if sala.TemVaga then
                 if sala.Privada then
-                    btnEntrar.Text = "🔒 CÓDIGO"
-                    btnEntrar.BackgroundColor3 = ACENTO
-                    btnEntrar.TextColor3 = BG_ESCURO
+                    btnEntrar.Text = "CÓDIGO"
+                    UITheme.StyleButton(btnEntrar, "gold", { transparency = 0.04, borderThickness = 2 })
                     btnEntrar.Activated:Connect(function()
                         local codigo = inputCodigoSala and inputCodigoSala.Text or ""
                         codigo = codigo:gsub("%s+", "")
@@ -255,7 +266,7 @@ local function renderizarSalas(lista)
                     end)
                 else
                     btnEntrar.Text = "ENTRAR"
-                    btnEntrar.BackgroundColor3 = VERDE
+                    UITheme.StyleButton(btnEntrar, "green", { transparency = 0.04, borderThickness = 2 })
                     btnEntrar.Activated:Connect(function()
                         if matchmakingEvent then
                             matchmakingEvent:FireServer("EntrarMesa", sala.Nome)
@@ -263,11 +274,30 @@ local function renderizarSalas(lista)
                     end)
                 end
             else
-                btnEntrar.Text = (sala.Estado == "WAITING") and "LOTADA" or "EM JOGO"
-                btnEntrar.BackgroundColor3 = Color3.fromRGB(58, 58, 70)
-                btnEntrar.TextColor3 = TEXTO_SEC
-                btnEntrar.Active = false
-                btnEntrar.AutoButtonColor = false
+                if sala.Estado ~= "WAITING" then
+                    btnEntrar.Text = "ASSISTIR"
+                    UITheme.StyleButton(btnEntrar, "blue", { transparency = 0.04, borderThickness = 2 })
+                    btnEntrar.Activated:Connect(function()
+                        local pastaMesas = workspace:FindFirstChild("MesasFolder")
+                        local mesaAlvo = pastaMesas and pastaMesas:FindFirstChild(sala.Nome)
+                        if mesaAlvo and CameraManager.AtivarModoEspectador(mesaAlvo) then
+                            LobbyUI.FecharSalas()
+                            if barraLobby then barraLobby.Visible = false end
+                            if btnSairEspectador then btnSairEspectador.Visible = true end
+                            mostrarToast("Modo espectador: " .. tostring(sala.NomeExibicao or sala.Nome), "info")
+                        else
+                            mostrarToast("Não foi possível assistir esta mesa agora.", "erro")
+                        end
+                    end)
+                else
+                    btnEntrar.Text = "LOTADA"
+                    btnEntrar.Active = false
+                    UITheme.StyleButton(btnEntrar, "disabled", {
+                        transparency = 0.12,
+                        borderThickness = 2,
+                        noFeedback = true,
+                    })
+                end
             end
         end
     end
@@ -325,8 +355,15 @@ end
 
 function LobbyUI.DefinirSentado(sentado)
     estaSentado = sentado == true
+    if estaSentado then
+        CameraManager.DesativarModoEspectador()
+        if btnSairEspectador then btnSairEspectador.Visible = false end
+    end
     if barraLobby then
-        barraLobby.Visible = not estaSentado
+        barraLobby.Visible = not estaSentado and not CameraManager.EstaEspectando()
+    end
+    if not estaSentado and painelEsperaMesa then
+        painelEsperaMesa.Visible = false
     end
     if estaSentado then
         LobbyUI.FecharSalas()
@@ -335,13 +372,38 @@ function LobbyUI.DefinirSentado(sentado)
     end
 end
 
+function LobbyUI.DefinirEstadoEsperaMesa(emEspera, ehPvP)
+    if not painelEsperaMesa then return end
+    painelEsperaMesa.Visible = (estaSentado and emEspera == true)
+    if btnCompletarBots then
+        btnCompletarBots.Visible = (ehPvP == true)
+    end
+end
+
+local function enviarConviteAmigos()
+    local jogador = Players.LocalPlayer
+    if not jogador then return end
+    task.spawn(function()
+        local okCan, pode = pcall(function()
+            return SocialService:CanSendGameInviteAsync(jogador)
+        end)
+        if okCan and pode then
+            pcall(function()
+                SocialService:PromptGameInvite(jogador)
+            end)
+        else
+            mostrarToast("Convites não disponíveis nesta conta/plataforma.", "info")
+        end
+    end)
+end
+
 function LobbyUI.Inicializar(painelTela)
     -- ==========================================
-    -- 1. BARRA DE AÇÕES DO LOBBY ("JOGAR AGORA" + "SALAS")
+    -- 1. BARRA DE AÇÕES DO LOBBY ("JOGAR AGORA" + "MESAS")
     -- ==========================================
     barraLobby = Instance.new("Frame")
     barraLobby.Name = "BarraLobbyQuickPlay"
-    barraLobby.Size = UDim2.new(0, 344, 0, 56)
+    barraLobby.Size = UDim2.new(0, 356, 0, 56)
     barraLobby.Position = UDim2.new(0.5, 0, 1, -24)
     barraLobby.AnchorPoint = Vector2.new(0.5, 1)
     barraLobby.BackgroundTransparency = 1
@@ -357,44 +419,30 @@ function LobbyUI.Inicializar(painelTela)
     -- Botão Principal: JOGAR AGORA (Quick Play)
     btnJogarAgora = Instance.new("TextButton")
     btnJogarAgora.Name = "BtnJogarAgora"
-    btnJogarAgora.Size = UDim2.new(0, 208, 0, 52)
-    btnJogarAgora.BackgroundColor3 = VERDE
-    btnJogarAgora.Text = "▶ JOGAR AGORA"
-    btnJogarAgora.TextColor3 = TEXTO_PRIM
-    btnJogarAgora.Font = Enum.Font.GothamBlack
-    btnJogarAgora.TextSize = 18
-    btnJogarAgora.AutoButtonColor = false
+    btnJogarAgora.Size = UDim2.new(0, 214, 0, 52)
+    btnJogarAgora.Text = "JOGAR AGORA"
+    btnJogarAgora.TextSize = 20
     btnJogarAgora.LayoutOrder = 1
     btnJogarAgora.ZIndex = 46
     btnJogarAgora.Parent = barraLobby
-    Instance.new("UICorner", btnJogarAgora).CornerRadius = UDim.new(0, 14)
 
-    local strokeQuick = Instance.new("UIStroke", btnJogarAgora)
-    strokeQuick.Thickness = 2
-    strokeQuick.Color = Color3.fromRGB(145, 255, 185)
-    strokeQuick.Transparency = 0.25
-
-    btnJogarAgora.MouseEnter:Connect(function()
-        if buscandoQuickPlay then return end
-        TweenService:Create(btnJogarAgora, TweenInfo.new(0.15), { BackgroundColor3 = VERDE_HOV }):Play()
-    end)
-    btnJogarAgora.MouseLeave:Connect(function()
-        if buscandoQuickPlay then return end
-        TweenService:Create(btnJogarAgora, TweenInfo.new(0.15), { BackgroundColor3 = VERDE }):Play()
-    end)
+    UITheme.StyleButton(btnJogarAgora, "green", {
+        transparency = 0.04,
+        borderThickness = 3,
+    })
 
     btnJogarAgora.Activated:Connect(function()
         if buscandoQuickPlay or not matchmakingEvent then return end
         buscandoQuickPlay = true
-        btnJogarAgora.Text = "⏳ BUSCANDO..."
-        btnJogarAgora.BackgroundColor3 = Color3.fromRGB(32, 130, 74)
+        btnJogarAgora.Text = "BUSCANDO..."
+        UITheme.SetButtonVariant(btnJogarAgora, "gold", 0.04)
         matchmakingEvent:FireServer("QuickPlay")
         task.delay(2.5, function()
             if buscandoQuickPlay then
                 buscandoQuickPlay = false
                 if btnJogarAgora then
-                    btnJogarAgora.Text = "▶ JOGAR AGORA"
-                    btnJogarAgora.BackgroundColor3 = VERDE
+                    btnJogarAgora.Text = "JOGAR AGORA"
+                    UITheme.SetButtonVariant(btnJogarAgora, "green", 0.04)
                 end
             end
         end)
@@ -403,87 +451,154 @@ function LobbyUI.Inicializar(painelTela)
     -- Botão Secundário: MESAS (Matchmaking / Mesas Públicas e Privadas)
     btnAbrirSalas = Instance.new("TextButton")
     btnAbrirSalas.Name = "BtnMesas"
-    btnAbrirSalas.Size = UDim2.new(0, 118, 0, 52)
-    btnAbrirSalas.BackgroundColor3 = BG_PAINEL
-    btnAbrirSalas.Text = "🃏 MESAS"
-    btnAbrirSalas.TextColor3 = TEXTO_PRIM
-    btnAbrirSalas.Font = Enum.Font.GothamBlack
-    btnAbrirSalas.TextSize = 15
-    btnAbrirSalas.AutoButtonColor = false
+    btnAbrirSalas.Size = UDim2.new(0, 126, 0, 52)
+    btnAbrirSalas.Text = "MESAS"
+    btnAbrirSalas.TextSize = 18
     btnAbrirSalas.LayoutOrder = 2
     btnAbrirSalas.ZIndex = 46
     btnAbrirSalas.Parent = barraLobby
-    Instance.new("UICorner", btnAbrirSalas).CornerRadius = UDim.new(0, 14)
 
-    local strokeSalas = Instance.new("UIStroke", btnAbrirSalas)
-    strokeSalas.Thickness = 1.6
-    strokeSalas.Color = ACENTO
-    strokeSalas.Transparency = 0.25
-
-    btnAbrirSalas.MouseEnter:Connect(function()
-        TweenService:Create(btnAbrirSalas, TweenInfo.new(0.15), { BackgroundColor3 = BG_BOTAO }):Play()
-    end)
-    btnAbrirSalas.MouseLeave:Connect(function()
-        TweenService:Create(btnAbrirSalas, TweenInfo.new(0.15), { BackgroundColor3 = BG_PAINEL }):Play()
-    end)
+    UITheme.StyleButton(btnAbrirSalas, "gold", {
+        transparency = 0.06,
+        borderThickness = 3,
+    })
 
     btnAbrirSalas.Activated:Connect(function()
         LobbyUI.AlternarSalas()
     end)
 
+    btnConvidarAmigos = Instance.new("TextButton")
+    btnConvidarAmigos.Name = "BtnConvidarAmigos"
+    btnConvidarAmigos.Size = UDim2.new(0, 118, 0, 52)
+    btnConvidarAmigos.Text = "CONVIDAR"
+    btnConvidarAmigos.TextSize = 16
+    btnConvidarAmigos.LayoutOrder = 3
+    btnConvidarAmigos.ZIndex = 46
+    btnConvidarAmigos.Parent = barraLobby
+    UITheme.StyleButton(btnConvidarAmigos, "blue", {
+        transparency = 0.06,
+        borderThickness = 3,
+    })
+    btnConvidarAmigos.Activated:Connect(enviarConviteAmigos)
+
+    -- Barra rápida exibida enquanto o jogador aguarda na mesa em WAITING (Social + Completar com Bots)
+    painelEsperaMesa = Instance.new("Frame")
+    painelEsperaMesa.Name = "PainelEsperaMesa"
+    painelEsperaMesa.Size = UDim2.new(0.92, 0, 0, 44)
+    painelEsperaMesa.Position = UDim2.new(0.5, 0, 1, -24)
+    painelEsperaMesa.AnchorPoint = Vector2.new(0.5, 1)
+    painelEsperaMesa.BackgroundTransparency = 1
+    painelEsperaMesa.Visible = false
+    painelEsperaMesa.ZIndex = 46
+    painelEsperaMesa.Parent = painelTela
+
+    local layoutEspera = Instance.new("UIListLayout", painelEsperaMesa)
+    layoutEspera.FillDirection = Enum.FillDirection.Horizontal
+    layoutEspera.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    layoutEspera.VerticalAlignment = Enum.VerticalAlignment.Center
+    layoutEspera.Padding = UDim.new(0, 8)
+
+    local function criarBtnEspera(nome, texto, largura, variante, aoClicar)
+        local b = Instance.new("TextButton")
+        b.Name = nome
+        b.Size = UDim2.new(0, largura, 0, 40)
+        b.Text = texto
+        b.TextSize = 13
+        b.ZIndex = 47
+        b.Parent = painelEsperaMesa
+        UITheme.StyleButton(b, variante, { transparency = 0.06, borderThickness = 2.5 })
+        b.Activated:Connect(aoClicar)
+        return b
+    end
+
+    btnTrocarDupla = criarBtnEspera("BtnTrocarDupla", "TROCAR DUPLA", 132, "gold", function()
+        if matchmakingEvent then matchmakingEvent:FireServer("TrocarDupla") end
+    end)
+    btnCompletarBots = criarBtnEspera("BtnCompletarBots", "COMPLETAR C/ BOTS", 156, "green", function()
+        if matchmakingEvent then matchmakingEvent:FireServer("CompletarComBots") end
+    end)
+    btnConvidarMesa = criarBtnEspera("BtnConvidarMesa", "CONVIDAR", 104, "blue", enviarConviteAmigos)
+    btnSairMesaEspera = criarBtnEspera("BtnSairMesaEspera", "SAIR", 78, "red", function()
+        if matchmakingEvent then matchmakingEvent:FireServer("SairMesa") end
+    end)
+
+    btnSairEspectador = Instance.new("TextButton")
+    btnSairEspectador.Name = "BtnSairEspectador"
+    btnSairEspectador.Size = UDim2.new(0, 238, 0, 46)
+    btnSairEspectador.Position = UDim2.new(0.5, 0, 1, -24)
+    btnSairEspectador.AnchorPoint = Vector2.new(0.5, 1)
+    btnSairEspectador.Text = "SAIR DO MODO ESPECTADOR"
+    btnSairEspectador.TextSize = 14
+    btnSairEspectador.Visible = false
+    btnSairEspectador.ZIndex = 60
+    btnSairEspectador.Parent = painelTela
+    UITheme.StyleButton(btnSairEspectador, "red", { transparency = 0.04, borderThickness = 2.5 })
+    btnSairEspectador.Activated:Connect(function()
+        CameraManager.DesativarModoEspectador()
+        btnSairEspectador.Visible = false
+        if barraLobby then barraLobby.Visible = not estaSentado end
+    end)
+
     -- ==========================================
-    -- 2. BANNER TOAST & PILL DE CÓDIGO PRIVADO
+    -- 2. BANNER TOAST & TAG DE CÓDIGO PRIVADO (PONTUDOS E CLAROS)
     -- ==========================================
+    local insetTop = math.max(GuiService:GetGuiInset().Y, 54)
     bannerToast = Instance.new("Frame")
     bannerToast.Name = "BannerToastMatchmaking"
-    bannerToast.Size = UDim2.new(0, 380, 0, 42)
-    bannerToast.Position = UDim2.new(0.5, 0, 0, 56)
+    bannerToast.Size = UDim2.new(0, 400, 0, 44)
+    bannerToast.Position = UDim2.new(0.5, 0, 0, insetTop + 10)
     bannerToast.AnchorPoint = Vector2.new(0.5, 0)
-    bannerToast.BackgroundColor3 = BG_ESCURO
-    bannerToast.BackgroundTransparency = 0.08
     bannerToast.Visible = false
     bannerToast.ZIndex = 120
     bannerToast.Parent = painelTela
-    Instance.new("UICorner", bannerToast).CornerRadius = UDim.new(0, 12)
 
-    strokeToast = Instance.new("UIStroke", bannerToast)
-    strokeToast.Thickness = 1.8
-    strokeToast.Color = ACENTO
+    strokeToast = UITheme.ApplyHud(bannerToast, {
+        bg = C.Paper,
+        transparency = 0.10,
+        borderThickness = 2.5,
+    })
+
+    faixaToast = Instance.new("Frame", bannerToast)
+    faixaToast.Name = "FaixaToast"
+    faixaToast.Size = UDim2.new(0, 8, 1, 0)
+    faixaToast.Position = UDim2.new(0, 0, 0, 0)
+    faixaToast.BackgroundColor3 = C.Gold
+    faixaToast.BorderSizePixel = 0
+    faixaToast.ZIndex = 121
 
     lblToast = Instance.new("TextLabel")
-    lblToast.Size = UDim2.new(1, -20, 1, 0)
-    lblToast.Position = UDim2.new(0, 10, 0, 0)
+    lblToast.Size = UDim2.new(1, -24, 1, 0)
+    lblToast.Position = UDim2.new(0, 16, 0, 0)
     lblToast.BackgroundTransparency = 1
-    lblToast.TextColor3 = TEXTO_PRIM
-    lblToast.Font = Enum.Font.GothamBold
-    lblToast.TextSize = 14
+    lblToast.TextColor3 = C.Ink
+    lblToast.Font = F.Title
+    lblToast.TextSize = 15
     lblToast.TextTruncate = Enum.TextTruncate.AtEnd
     lblToast.ZIndex = 121
     lblToast.Parent = bannerToast
 
     pillCodigoSala = Instance.new("Frame")
     pillCodigoSala.Name = "PillCodigoSalaPrivada"
-    pillCodigoSala.Size = UDim2.new(0, 265, 0, 34)
-    pillCodigoSala.Position = UDim2.new(0.5, 0, 0, 52)
+    pillCodigoSala.Size = UDim2.new(0, 290, 0, 36)
+    pillCodigoSala.Position = UDim2.new(0.5, 0, 0, insetTop + 44)
     pillCodigoSala.AnchorPoint = Vector2.new(0.5, 0)
-    pillCodigoSala.BackgroundColor3 = BG_ESCURO
-    pillCodigoSala.BackgroundTransparency = 0.12
     pillCodigoSala.Visible = false
     pillCodigoSala.ZIndex = 95
     pillCodigoSala.Parent = painelTela
-    Instance.new("UICorner", pillCodigoSala).CornerRadius = UDim.new(1, 0)
 
-    local strokePill = Instance.new("UIStroke", pillCodigoSala)
-    strokePill.Thickness = 1.6
-    strokePill.Color = ACENTO
+    UITheme.ApplyHud(pillCodigoSala, {
+        bg = C.GoldSoft,
+        transparency = 0.08,
+        borderThickness = 2.5,
+    })
 
     lblCodigoSala = Instance.new("TextLabel")
     lblCodigoSala.Size = UDim2.new(1, -16, 1, 0)
     lblCodigoSala.Position = UDim2.new(0, 8, 0, 0)
     lblCodigoSala.BackgroundTransparency = 1
-    lblCodigoSala.TextColor3 = Color3.fromRGB(255, 225, 110)
-    lblCodigoSala.Font = Enum.Font.GothamBlack
-    lblCodigoSala.TextSize = 14
+    lblCodigoSala.TextColor3 = C.Ink
+    lblCodigoSala.Font = F.Title
+    lblCodigoSala.TextSize = 15
     lblCodigoSala.ZIndex = 96
     lblCodigoSala.Parent = pillCodigoSala
 
@@ -495,67 +610,44 @@ function LobbyUI.Inicializar(painelTela)
     modalSalas.Size = UDim2.new(0.92, 0, 0.86, 0)
     modalSalas.Position = UDim2.new(0.5, 0, 0.5, 0)
     modalSalas.AnchorPoint = Vector2.new(0.5, 0.5)
-    modalSalas.BackgroundColor3 = BG_ESCURO
-    modalSalas.BorderSizePixel = 0
     modalSalas.Visible = false
     modalSalas.ZIndex = 80
     modalSalas.Parent = painelTela
-    Instance.new("UICorner", modalSalas).CornerRadius = UDim.new(0, 16)
+
+    UITheme.ApplyPanel(modalSalas, {
+        transparency = 0.12,
+        borderThickness = 3,
+    })
 
     local sizeCons = Instance.new("UISizeConstraint", modalSalas)
-    sizeCons.MaxSize = Vector2.new(580, 520)
+    sizeCons.MaxSize = Vector2.new(600, 540)
 
-    local strokeModal = Instance.new("UIStroke", modalSalas)
-    strokeModal.Color = Color3.fromRGB(55, 55, 70)
-    strokeModal.Thickness = 1.5
-
-    -- Header
-    local header = Instance.new("Frame", modalSalas)
-    header.Size = UDim2.new(1, 0, 0, 56)
-    header.BackgroundTransparency = 1
-    header.ZIndex = 81
-
-    local titulo = Instance.new("TextLabel", header)
-    titulo.Size = UDim2.new(0.7, 0, 1, 0)
-    titulo.Position = UDim2.new(0, 20, 0, 0)
-    titulo.BackgroundTransparency = 1
-    titulo.Text = "🃏 MESAS & PARTIDAS"
-    titulo.TextColor3 = ACENTO
-    titulo.Font = Enum.Font.GothamBlack
-    titulo.TextSize = 20
-    titulo.TextXAlignment = Enum.TextXAlignment.Left
-    titulo.ZIndex = 82
+    -- Header colorido
+    local header = UITheme.CreateHeaderBar(modalSalas, "MESAS E PARTIDAS", C.Gold, 52, 81)
 
     local btnAtualizar = Instance.new("TextButton", header)
-    btnAtualizar.Size = UDim2.new(0, 34, 0, 34)
-    btnAtualizar.Position = UDim2.new(1, -58, 0.5, 0)
+    btnAtualizar.Name = "BtnAtualizar"
+    btnAtualizar.Size = UDim2.new(0, 92, 0, 32)
+    btnAtualizar.Position = UDim2.new(1, -54, 0.5, -1)
     btnAtualizar.AnchorPoint = Vector2.new(1, 0.5)
-    btnAtualizar.BackgroundColor3 = BG_BOTAO
-    btnAtualizar.Text = "🔄"
-    btnAtualizar.TextColor3 = TEXTO_PRIM
-    btnAtualizar.Font = Enum.Font.GothamBold
-    btnAtualizar.TextSize = 16
-    btnAtualizar.ZIndex = 82
-    Instance.new("UICorner", btnAtualizar).CornerRadius = UDim.new(1, 0)
+    btnAtualizar.Text = "ATUALIZAR"
+    btnAtualizar.TextSize = 12
+    btnAtualizar.ZIndex = 83
+    UITheme.StyleButton(btnAtualizar, "neutral", { transparency = 0.06, borderThickness = 2 })
     btnAtualizar.Activated:Connect(function() LobbyUI.AtualizarSalas() end)
 
     local btnFechar = Instance.new("TextButton", header)
-    btnFechar.Size = UDim2.new(0, 34, 0, 34)
-    btnFechar.Position = UDim2.new(1, -16, 0.5, 0)
+    btnFechar.Name = "BtnFechar"
+    btnFechar.Position = UDim2.new(1, -10, 0.5, -1)
     btnFechar.AnchorPoint = Vector2.new(1, 0.5)
-    btnFechar.BackgroundColor3 = BG_BOTAO
-    btnFechar.Text = "X"
-    btnFechar.TextColor3 = TEXTO_PRIM
-    btnFechar.Font = Enum.Font.GothamBlack
-    btnFechar.TextSize = 16
-    btnFechar.ZIndex = 82
-    Instance.new("UICorner", btnFechar).CornerRadius = UDim.new(1, 0)
+    btnFechar.ZIndex = 83
+    UITheme.StyleCloseButton(btnFechar, 34)
     btnFechar.Activated:Connect(function() LobbyUI.FecharSalas() end)
 
     -- Abas de Filtro
     local containerFiltros = Instance.new("Frame", modalSalas)
-    containerFiltros.Size = UDim2.new(1, -36, 0, 34)
-    containerFiltros.Position = UDim2.new(0, 18, 0, 56)
+    containerFiltros.Size = UDim2.new(1, -32, 0, 36)
+    containerFiltros.Position = UDim2.new(0, 16, 0, 62)
     containerFiltros.BackgroundTransparency = 1
     containerFiltros.ZIndex = 81
 
@@ -563,13 +655,10 @@ function LobbyUI.Inicializar(painelTela)
         local btn = Instance.new("TextButton", containerFiltros)
         btn.Size = UDim2.new(0.32, 0, 1, 0)
         btn.Position = UDim2.new(xPos, 0, 0, 0)
-        btn.BackgroundColor3 = BG_BOTAO
         btn.Text = texto
-        btn.TextColor3 = TEXTO_PRIM
-        btn.Font = Enum.Font.GothamBold
-        btn.TextSize = 13
+        btn.TextSize = 14
         btn.ZIndex = 82
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+        UITheme.StyleButton(btn, "neutral", { transparency = 0.14, borderThickness = 2 })
         btn.Activated:Connect(function()
             filtroAtual = chave
             atualizarVisualFiltros()
@@ -578,44 +667,35 @@ function LobbyUI.Inicializar(painelTela)
         botoesFiltro[chave] = btn
     end
 
-    criarBotaoFiltro("Todas", "Todas", 0)
-    criarBotaoFiltro("⚔️ PvP Públicas", "PvP", 0.34)
-    criarBotaoFiltro("🤖 PvE (Bots)", "PvE", 0.68)
+    criarBotaoFiltro("TODAS", "Todas", 0)
+    criarBotaoFiltro("PVP PÚBLICAS", "PvP", 0.34)
+    criarBotaoFiltro("PVE (BOTS)", "PvE", 0.68)
     atualizarVisualFiltros()
 
     -- Barra Rápida: Entrar por Código de Sala Privada
     local barraCodigo = Instance.new("Frame", modalSalas)
-    barraCodigo.Size = UDim2.new(1, -36, 0, 36)
-    barraCodigo.Position = UDim2.new(0, 18, 0, 98)
-    barraCodigo.BackgroundColor3 = BG_PAINEL
+    barraCodigo.Size = UDim2.new(1, -32, 0, 40)
+    barraCodigo.Position = UDim2.new(0, 16, 0, 106)
     barraCodigo.ZIndex = 81
-    Instance.new("UICorner", barraCodigo).CornerRadius = UDim.new(0, 8)
+    UITheme.ApplyCard(barraCodigo, { bg = C.PaperSoft, transparency = 0.12, borderThickness = 2 })
 
     inputCodigoSala = Instance.new("TextBox", barraCodigo)
-    inputCodigoSala.Size = UDim2.new(1, -124, 1, -6)
-    inputCodigoSala.Position = UDim2.new(0, 10, 0, 3)
-    inputCodigoSala.BackgroundTransparency = 1
-    inputCodigoSala.PlaceholderText = "🔒 Código da mesa privada (4 dígitos)..."
-    inputCodigoSala.PlaceholderColor3 = TEXTO_SEC
+    inputCodigoSala.Size = UDim2.new(1, -120, 1, -8)
+    inputCodigoSala.Position = UDim2.new(0, 4, 0, 4)
     inputCodigoSala.Text = ""
-    inputCodigoSala.TextColor3 = TEXTO_PRIM
-    inputCodigoSala.Font = Enum.Font.GothamMedium
-    inputCodigoSala.TextSize = 13
     inputCodigoSala.TextXAlignment = Enum.TextXAlignment.Left
     inputCodigoSala.ClearTextOnFocus = false
     inputCodigoSala.ZIndex = 82
+    UITheme.StyleInput(inputCodigoSala, "Código da mesa privada (4 dígitos)...", 14)
 
     local btnEntrarCodigo = Instance.new("TextButton", barraCodigo)
-    btnEntrarCodigo.Size = UDim2.new(0, 104, 1, -6)
-    btnEntrarCodigo.Position = UDim2.new(1, -4, 0, 3)
+    btnEntrarCodigo.Size = UDim2.new(0, 106, 1, -8)
+    btnEntrarCodigo.Position = UDim2.new(1, -4, 0, 4)
     btnEntrarCodigo.AnchorPoint = Vector2.new(1, 0)
-    btnEntrarCodigo.BackgroundColor3 = ACENTO
     btnEntrarCodigo.Text = "ENTRAR"
-    btnEntrarCodigo.TextColor3 = BG_ESCURO
-    btnEntrarCodigo.Font = Enum.Font.GothamBlack
-    btnEntrarCodigo.TextSize = 12
+    btnEntrarCodigo.TextSize = 14
     btnEntrarCodigo.ZIndex = 82
-    Instance.new("UICorner", btnEntrarCodigo).CornerRadius = UDim.new(0, 6)
+    UITheme.StyleButton(btnEntrarCodigo, "gold", { transparency = 0.04, borderThickness = 2 })
     btnEntrarCodigo.Activated:Connect(function()
         if not matchmakingEvent then return end
         local codigo = inputCodigoSala.Text:gsub("%s+", "")
@@ -628,25 +708,25 @@ function LobbyUI.Inicializar(painelTela)
 
     -- Status vazio/carregando
     lblStatusSalas = Instance.new("TextLabel", modalSalas)
-    lblStatusSalas.Size = UDim2.new(1, -36, 0, 28)
-    lblStatusSalas.Position = UDim2.new(0, 18, 0, 146)
+    lblStatusSalas.Size = UDim2.new(1, -32, 0, 28)
+    lblStatusSalas.Position = UDim2.new(0, 16, 0, 160)
     lblStatusSalas.BackgroundTransparency = 1
     lblStatusSalas.Text = ""
-    lblStatusSalas.TextColor3 = TEXTO_SEC
-    lblStatusSalas.Font = Enum.Font.GothamMedium
-    lblStatusSalas.TextSize = 14
+    lblStatusSalas.TextColor3 = C.InkMuted
+    lblStatusSalas.Font = F.Body
+    lblStatusSalas.TextSize = 15
     lblStatusSalas.Visible = false
     lblStatusSalas.ZIndex = 83
 
     -- Lista de Salas (ScrollingFrame)
     listaSalasFrame = Instance.new("ScrollingFrame", modalSalas)
     listaSalasFrame.Name = "ListaSalas"
-    listaSalasFrame.Size = UDim2.new(1, -36, 1, -248)
-    listaSalasFrame.Position = UDim2.new(0, 18, 0, 142)
+    listaSalasFrame.Size = UDim2.new(1, -32, 1, -264)
+    listaSalasFrame.Position = UDim2.new(0, 16, 0, 154)
     listaSalasFrame.BackgroundTransparency = 1
     listaSalasFrame.BorderSizePixel = 0
-    listaSalasFrame.ScrollBarThickness = 5
-    listaSalasFrame.ScrollBarImageColor3 = Color3.fromRGB(100, 100, 120)
+    listaSalasFrame.ScrollBarThickness = 6
+    listaSalasFrame.ScrollBarImageColor3 = C.Border
     listaSalasFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
     listaSalasFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
     listaSalasFrame.ZIndex = 81
@@ -655,43 +735,36 @@ function LobbyUI.Inicializar(painelTela)
     layoutLista.Padding = UDim.new(0, 8)
     layoutLista.SortOrder = Enum.SortOrder.LayoutOrder
 
+    local padLista = Instance.new("UIPadding", listaSalasFrame)
+    padLista.PaddingLeft = UDim.new(0, 3)
+    padLista.PaddingRight = UDim.new(0, 10)
+    padLista.PaddingTop = UDim.new(0, 3)
+    padLista.PaddingBottom = UDim.new(0, 4)
+
     -- Rodapé: Criar Sala PvP Pública ou Privada
     local rodapeCriar = Instance.new("Frame", modalSalas)
     rodapeCriar.Name = "RodapeCriarSala"
-    rodapeCriar.Size = UDim2.new(1, -36, 0, 88)
-    rodapeCriar.Position = UDim2.new(0, 18, 1, -98)
-    rodapeCriar.BackgroundColor3 = BG_PAINEL
+    rodapeCriar.Size = UDim2.new(1, -32, 0, 92)
+    rodapeCriar.Position = UDim2.new(0, 16, 1, -102)
     rodapeCriar.ZIndex = 82
-    Instance.new("UICorner", rodapeCriar).CornerRadius = UDim.new(0, 10)
-
-    local strokeRodape = Instance.new("UIStroke", rodapeCriar)
-    strokeRodape.Color = Color3.fromRGB(65, 65, 80)
-    strokeRodape.Thickness = 1
+    UITheme.ApplyCard(rodapeCriar, { bg = C.PaperSoft, transparency = 0.10, borderThickness = 2 })
 
     inputNomeSala = Instance.new("TextBox", rodapeCriar)
-    inputNomeSala.Size = UDim2.new(1, -16, 0, 32)
+    inputNomeSala.Size = UDim2.new(1, -16, 0, 34)
     inputNomeSala.Position = UDim2.new(0, 8, 0, 8)
-    inputNomeSala.BackgroundColor3 = BG_ESCURO
-    inputNomeSala.PlaceholderText = "Nome da nova mesa PvP (opcional)..."
-    inputNomeSala.PlaceholderColor3 = TEXTO_SEC
     inputNomeSala.Text = ""
-    inputNomeSala.TextColor3 = TEXTO_PRIM
-    inputNomeSala.Font = Enum.Font.GothamMedium
-    inputNomeSala.TextSize = 13
+    inputNomeSala.TextXAlignment = Enum.TextXAlignment.Left
     inputNomeSala.ClearTextOnFocus = false
     inputNomeSala.ZIndex = 83
-    Instance.new("UICorner", inputNomeSala).CornerRadius = UDim.new(0, 6)
+    UITheme.StyleInput(inputNomeSala, "Nome da nova mesa PvP (opcional)...", 14)
 
     local btnCriarPublica = Instance.new("TextButton", rodapeCriar)
-    btnCriarPublica.Size = UDim2.new(0.48, -6, 0, 34)
-    btnCriarPublica.Position = UDim2.new(0, 8, 0, 46)
-    btnCriarPublica.BackgroundColor3 = VERDE
+    btnCriarPublica.Size = UDim2.new(0.48, -6, 0, 36)
+    btnCriarPublica.Position = UDim2.new(0, 8, 0, 48)
     btnCriarPublica.Text = "+ MESA PÚBLICA"
-    btnCriarPublica.TextColor3 = TEXTO_PRIM
-    btnCriarPublica.Font = Enum.Font.GothamBlack
-    btnCriarPublica.TextSize = 13
+    btnCriarPublica.TextSize = 14
     btnCriarPublica.ZIndex = 83
-    Instance.new("UICorner", btnCriarPublica).CornerRadius = UDim.new(0, 8)
+    UITheme.StyleButton(btnCriarPublica, "green", { transparency = 0.04, borderThickness = 2 })
     btnCriarPublica.Activated:Connect(function()
         if not matchmakingEvent then return end
         matchmakingEvent:FireServer("CriarSala", {
@@ -701,16 +774,13 @@ function LobbyUI.Inicializar(painelTela)
     end)
 
     local btnCriarPrivada = Instance.new("TextButton", rodapeCriar)
-    btnCriarPrivada.Size = UDim2.new(0.48, -6, 0, 34)
-    btnCriarPrivada.Position = UDim2.new(1, -8, 0, 46)
+    btnCriarPrivada.Size = UDim2.new(0.48, -6, 0, 36)
+    btnCriarPrivada.Position = UDim2.new(1, -8, 0, 48)
     btnCriarPrivada.AnchorPoint = Vector2.new(1, 0)
-    btnCriarPrivada.BackgroundColor3 = ACENTO
-    btnCriarPrivada.Text = "🔒 MESA PRIVADA"
-    btnCriarPrivada.TextColor3 = BG_ESCURO
-    btnCriarPrivada.Font = Enum.Font.GothamBlack
-    btnCriarPrivada.TextSize = 13
+    btnCriarPrivada.Text = "+ MESA PRIVADA"
+    btnCriarPrivada.TextSize = 14
     btnCriarPrivada.ZIndex = 83
-    Instance.new("UICorner", btnCriarPrivada).CornerRadius = UDim.new(0, 8)
+    UITheme.StyleButton(btnCriarPrivada, "gold", { transparency = 0.04, borderThickness = 2 })
     btnCriarPrivada.Activated:Connect(function()
         if not matchmakingEvent then return end
         matchmakingEvent:FireServer("CriarSala", {
@@ -719,32 +789,64 @@ function LobbyUI.Inicializar(painelTela)
         })
     end)
 
-    -- Responsividade mobile para a barra de Quick Play
+    -- Responsividade mobile para a barra de Quick Play e Pill
+    local connVP = nil
     local function ajustarResponsivo()
+        local inset = math.max(GuiService:GetGuiInset().Y, 54)
         local cam = workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        bannerToast.Position = UDim2.new(0.5, 0, 0, inset + 10)
+        pillCodigoSala.Position = UDim2.new(0.5, 0, 0, inset + 42)
         if vp.X < 520 or vp.Y < 500 then
-            barraLobby.Size = UDim2.new(0, 290, 0, 48)
-            barraLobby.Position = UDim2.new(0.5, 0, 1, -16)
-            btnJogarAgora.Size = UDim2.new(0, 174, 0, 44)
+            barraLobby.Size = UDim2.new(0.95, 0, 0, 48)
+            barraLobby.Position = UDim2.new(0.5, 0, 1, -14)
+            btnJogarAgora.Size = UDim2.new(0, 148, 0, 44)
             btnJogarAgora.TextSize = 15
-            btnAbrirSalas.Size = UDim2.new(0, 102, 0, 44)
+            btnAbrirSalas.Size = UDim2.new(0, 86, 0, 44)
             btnAbrirSalas.TextSize = 14
-            bannerToast.Size = UDim2.new(0.9, 0, 0, 38)
+            if btnConvidarAmigos then
+                btnConvidarAmigos.Size = UDim2.new(0, 96, 0, 44)
+                btnConvidarAmigos.TextSize = 13
+            end
+            bannerToast.Size = UDim2.new(0.9, 0, 0, 40)
+            if painelEsperaMesa then
+                painelEsperaMesa.Position = UDim2.new(0.5, 0, 1, -14)
+            end
+            if btnSairEspectador then
+                btnSairEspectador.Position = UDim2.new(0.5, 0, 1, -14)
+            end
         else
-            barraLobby.Size = UDim2.new(0, 344, 0, 56)
+            barraLobby.Size = UDim2.new(0, 484, 0, 56)
             barraLobby.Position = UDim2.new(0.5, 0, 1, -24)
-            btnJogarAgora.Size = UDim2.new(0, 208, 0, 52)
-            btnJogarAgora.TextSize = 18
-            btnAbrirSalas.Size = UDim2.new(0, 118, 0, 52)
-            btnAbrirSalas.TextSize = 15
-            bannerToast.Size = UDim2.new(0, 380, 0, 42)
+            btnJogarAgora.Size = UDim2.new(0, 210, 0, 52)
+            btnJogarAgora.TextSize = 20
+            btnAbrirSalas.Size = UDim2.new(0, 124, 0, 52)
+            btnAbrirSalas.TextSize = 18
+            if btnConvidarAmigos then
+                btnConvidarAmigos.Size = UDim2.new(0, 124, 0, 52)
+                btnConvidarAmigos.TextSize = 16
+            end
+            bannerToast.Size = UDim2.new(0, 400, 0, 44)
+            if painelEsperaMesa then
+                painelEsperaMesa.Position = UDim2.new(0.5, 0, 1, -24)
+            end
+            if btnSairEspectador then
+                btnSairEspectador.Position = UDim2.new(0.5, 0, 1, -24)
+            end
+        end
+    end
+    local function vincularCameraLobby()
+        if connVP then connVP:Disconnect(); connVP = nil end
+        if workspace.CurrentCamera then
+            connVP = workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(ajustarResponsivo)
         end
     end
     ajustarResponsivo()
-    if workspace.CurrentCamera then
-        workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(ajustarResponsivo)
-    end
+    vincularCameraLobby()
+    workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        vincularCameraLobby()
+        ajustarResponsivo()
+    end)
 
     -- ==========================================
     -- 4. CONEXÃO COM REMOTOS DE MATCHMAKING
@@ -763,8 +865,8 @@ function LobbyUI.Inicializar(painelTela)
                 elseif tipo == "QuickPlayResult" and type(dados) == "table" then
                     buscandoQuickPlay = false
                     if btnJogarAgora then
-                        btnJogarAgora.Text = "▶ JOGAR AGORA"
-                        btnJogarAgora.BackgroundColor3 = VERDE
+                        btnJogarAgora.Text = "JOGAR AGORA"
+                        UITheme.SetButtonVariant(btnJogarAgora, "green", 0.04)
                     end
 
                     if dados.Sucesso then

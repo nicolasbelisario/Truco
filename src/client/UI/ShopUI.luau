@@ -1,34 +1,25 @@
 local ReplicatedStorage  = game:GetService("ReplicatedStorage")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players            = game:GetService("Players")
-local jogadorLocal       = Players.LocalPlayer
-local Eventos            = ReplicatedStorage:WaitForChild("Events")
-local CardSettings       = require(ReplicatedStorage.Shared.CardSettings)
-local EconomyConfig      = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("EconomyConfig"))
+local GuiService         = game:GetService("GuiService")
+
+local jogadorLocal  = Players.LocalPlayer
+local Eventos       = ReplicatedStorage:WaitForChild("Events")
+local CardSettings  = require(ReplicatedStorage.Shared.CardSettings)
+local EconomyConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Configs"):WaitForChild("EconomyConfig"))
+local UITheme       = require(script.Parent:WaitForChild("UITheme"))
 
 local ShopUI = {}
 
--- ==========================================
--- DESIGN SYSTEM
--- ==========================================
-local BG_ESCURO  = Color3.fromRGB(18, 18, 24)
-local BG_PAINEL  = Color3.fromRGB(28, 28, 36)
-local BG_BOTAO   = Color3.fromRGB(40, 40, 52)
-local ACENTO     = Color3.fromRGB(240, 160, 40)
-local VERDE      = Color3.fromRGB(39, 174, 96)
-local VERMELHO   = Color3.fromRGB(200, 50, 50)
-local TEXTO_PRIM = Color3.new(1, 1, 1)
-local TEXTO_SEC  = Color3.fromRGB(180, 180, 190)
-
-local COR_ABA_ATIVA   = ACENTO
-local COR_ABA_INATIVA = BG_PAINEL
+local C = UITheme.Colors
+local F = UITheme.Fonts
 
 local btnLoja, menuLoja, paginaPontos, paginaRobux, textoMeusPontos
 local btnAbaPontos, btnAbaRobux
 local dadosJogador = { Pontos = 0, SkinsCompradas = {EconomyConfig.SkinPadraoId}, SkinEquipada = EconomyConfig.SkinPadraoId }
+local skinsPrecisaRenderizar = true
 
 local CATALOGO_SKINS = EconomyConfig.Skins
-
 
 local function renderizarSkins()
     if not paginaPontos then return end
@@ -37,77 +28,99 @@ local function renderizarSkins()
         if filho:IsA("Frame") then filho:Destroy() end
     end
 
-    for _, skin in ipairs(CATALOGO_SKINS) do
+    for idx, skin in ipairs(CATALOGO_SKINS) do
         local frameItem = Instance.new("Frame")
-        frameItem.Size               = UDim2.new(1, -10, 0, 100)
-        frameItem.BackgroundTransparency = 1
-        frameItem.Parent             = paginaPontos
+        frameItem.Name = "Skin_" .. tostring(skin.Id)
+        frameItem.Size = UDim2.new(1, 0, 0, 108)
+        frameItem.LayoutOrder = idx
+        frameItem.ZIndex = 52
+        frameItem.Parent = paginaPontos
+
+        UITheme.ApplyCard(frameItem, {
+            bg = (idx % 2 == 0) and C.CardAlt or C.Card,
+            transparency = 0.08,
+            borderThickness = 2,
+        })
 
         local icone = Instance.new("ImageLabel", frameItem)
-        icone.Size                = UDim2.new(0, 60, 0, 85)
-        icone.Position            = UDim2.new(0, 20, 0.5, 0)
-        icone.AnchorPoint         = Vector2.new(0, 0.5)
+        icone.Size = UDim2.new(0, 62, 0, 88)
+        icone.Position = UDim2.new(0, 14, 0.5, 0)
+        icone.AnchorPoint = Vector2.new(0, 0.5)
         icone.BackgroundTransparency = 1
-        Instance.new("UICorner", icone).CornerRadius = UDim.new(0, 6)
+        icone.BorderSizePixel = 0
+        icone.ZIndex = 53
+        UITheme.AddBorder(icone, 2, C.Border, 0.1)
 
         CardSettings.AplicarSkinCarta(icone, "A", "Espadas", false, skin.Id)
 
         local titulo = Instance.new("TextLabel", frameItem)
-        titulo.Size               = UDim2.new(0.6, 0, 0.3, 0)
-        titulo.Position           = UDim2.new(0, 100, 0, 10)
+        titulo.Size = UDim2.new(1, -104, 0, 26)
+        titulo.Position = UDim2.new(0, 92, 0, 8)
         titulo.BackgroundTransparency = 1
-        titulo.Text               = skin.Nome
-        titulo.TextColor3         = TEXTO_PRIM
-        titulo.Font               = Enum.Font.GothamBlack
-        titulo.TextScaled         = false
-        titulo.TextSize           = 22
-        titulo.TextXAlignment     = Enum.TextXAlignment.Left
+        titulo.Text = skin.Nome
+        titulo.TextColor3 = C.Ink
+        titulo.Font = F.Title
+        titulo.TextScaled = false
+        titulo.TextSize = 20
+        titulo.TextXAlignment = Enum.TextXAlignment.Left
+        titulo.ZIndex = 53
 
         local descricao = Instance.new("TextLabel", frameItem)
-        descricao.Size            = UDim2.new(0.6, 0, 0.3, 0)
-        descricao.Position        = UDim2.new(0, 100, 0, 35)
+        descricao.Size = UDim2.new(1, -104, 0, 22)
+        descricao.Position = UDim2.new(0, 92, 0, 35)
         descricao.BackgroundTransparency = 1
-        descricao.Text            = skin.Desc
-        descricao.TextColor3      = TEXTO_SEC
-        descricao.Font            = Enum.Font.GothamMedium
-        descricao.TextScaled      = false
-        descricao.TextSize        = 16
-        descricao.TextXAlignment  = Enum.TextXAlignment.Left
+        descricao.Text = skin.Desc
+        descricao.TextColor3 = C.InkMuted
+        descricao.Font = F.Body
+        descricao.TextScaled = false
+        descricao.TextSize = 15
+        descricao.TextXAlignment = Enum.TextXAlignment.Left
+        descricao.TextTruncate = Enum.TextTruncate.AtEnd
+        descricao.ZIndex = 53
 
         local btnAcao = Instance.new("TextButton", frameItem)
-        btnAcao.Size            = UDim2.new(0, 140, 0, 35)
-        btnAcao.Position        = UDim2.new(0, 100, 0, 65)
-        btnAcao.Font            = Enum.Font.GothamBold
-        btnAcao.TextScaled      = false
-        btnAcao.TextSize        = 14
-        btnAcao.AutoButtonColor = true
-        Instance.new("UICorner", btnAcao).CornerRadius = UDim.new(0.5, 0)
+        btnAcao.Size = UDim2.new(0, 178, 0, 34)
+        btnAcao.Position = UDim2.new(0, 92, 0, 64)
+        btnAcao.TextScaled = false
+        btnAcao.TextSize = 14
+        btnAcao.ZIndex = 53
 
-        local jaPossui    = table.find(dadosJogador.SkinsCompradas, skin.Id)
+        local jaPossui     = table.find(dadosJogador.SkinsCompradas, skin.Id)
         local estaEquipado = (dadosJogador.SkinEquipada == skin.Id)
 
         if estaEquipado then
-            btnAcao.Text             = "EQUIPADO"
-            btnAcao.BackgroundColor3 = Color3.fromRGB(200, 105, 50)
-            btnAcao.TextColor3       = TEXTO_PRIM
+            btnAcao.Text = "EQUIPADO"
+            btnAcao.Active = false
+            UITheme.StyleButton(btnAcao, "gold", {
+                transparency = 0.04,
+                borderThickness = 2,
+                noFeedback = true,
+            })
         elseif jaPossui then
-            btnAcao.Text             = "EQUIPAR"
-            btnAcao.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
-            btnAcao.TextColor3       = TEXTO_PRIM
+            btnAcao.Text = "EQUIPAR"
+            UITheme.StyleButton(btnAcao, "blue", {
+                transparency = 0.04,
+                borderThickness = 2,
+            })
             btnAcao.Activated:Connect(function()
                 Eventos.ShopActionEvent:FireServer("Equipar", skin.Id)
             end)
         else
-            btnAcao.Text             = skin.Preco .. " PTS - COMPRAR"
-            btnAcao.BackgroundColor3 = (dadosJogador.Pontos >= skin.Preco) and VERDE or Color3.fromRGB(100, 100, 100)
-            btnAcao.TextColor3       = TEXTO_PRIM
+            btnAcao.Text = skin.Preco .. " PTS - COMPRAR"
+            local podeComprar = (dadosJogador.Pontos >= skin.Preco)
+            UITheme.StyleButton(btnAcao, podeComprar and "green" or "disabled", {
+                transparency = podeComprar and 0.04 or 0.12,
+                borderThickness = 2,
+            })
             btnAcao.Activated:Connect(function()
                 if dadosJogador.Pontos >= skin.Preco then
                     Eventos.ShopActionEvent:FireServer("Comprar", skin.Id)
                 else
                     btnAcao.Text = "PONTOS INSUFICIENTES"
                     task.delay(1.5, function()
-                        if btnAcao then btnAcao.Text = skin.Preco .. " PTS - COMPRAR" end
+                        if btnAcao and btnAcao.Parent then
+                            btnAcao.Text = skin.Preco .. " PTS - COMPRAR"
+                        end
                     end)
                 end
             end)
@@ -115,75 +128,97 @@ local function renderizarSkins()
     end
 end
 
-local function criarItemLoja(nome, desc, preco, idProduto, ehGamepass)
+local function criarItemLoja(nome, desc, preco, idProduto, ehGamepass, ordem)
     local frameItem = Instance.new("Frame")
-    frameItem.Size               = UDim2.new(1, -10, 0, 100)
-    frameItem.BackgroundTransparency = 1
-    frameItem.ZIndex             = 51
-    frameItem.Parent             = paginaRobux
+    frameItem.Size = UDim2.new(1, 0, 0, 108)
+    frameItem.LayoutOrder = ordem or 1
+    frameItem.ZIndex = 52
+    frameItem.Parent = paginaRobux
+
+    UITheme.ApplyCard(frameItem, {
+        bg = ((ordem or 1) % 2 == 0) and C.CardAlt or C.Card,
+        transparency = 0.08,
+        borderThickness = 2,
+    })
 
     local icone = Instance.new("ImageLabel")
-    icone.Size            = UDim2.new(0, 80, 0, 80)
-    icone.Position        = UDim2.new(0, 10, 0.5, 0)
-    icone.AnchorPoint     = Vector2.new(0, 0.5)
-    icone.BackgroundColor3 = Color3.fromRGB(180, 100, 50)
-    icone.ZIndex          = 51
-    icone.Parent          = frameItem
-    Instance.new("UICorner", icone).CornerRadius = UDim.new(1, 0)
+    icone.Size = UDim2.new(0, 76, 0, 76)
+    icone.Position = UDim2.new(0, 14, 0.5, 0)
+    icone.AnchorPoint = Vector2.new(0, 0.5)
+    icone.BackgroundColor3 = C.GoldSoft
+    icone.BorderSizePixel = 0
+    icone.ZIndex = 53
+    icone.Parent = frameItem
+    UITheme.AddBorder(icone, 2, C.Border, 0)
 
+    local titulo = Instance.new("TextLabel")
+    titulo.Size = UDim2.new(1, -116, 0, 24)
+    titulo.Position = UDim2.new(0, 104, 0, 8)
+    titulo.BackgroundTransparency = 1
+    titulo.Text = tostring(nome or "Produto")
+    titulo.TextColor3 = C.Ink
+    titulo.Font = F.Title
+    titulo.TextScaled = false
+    titulo.TextSize = 19
+    titulo.TextXAlignment = Enum.TextXAlignment.Left
+    titulo.TextTruncate = Enum.TextTruncate.AtEnd
+    titulo.ZIndex = 53
+    titulo.Parent = frameItem
+
+    local descricao = Instance.new("TextLabel")
+    descricao.Size = UDim2.new(1, -116, 0, 24)
+    descricao.Position = UDim2.new(0, 104, 0, 33)
+    descricao.BackgroundTransparency = 1
+    descricao.Text = tostring(desc or "")
+    descricao.TextColor3 = C.InkMuted
+    descricao.Font = F.Body
+    descricao.TextScaled = false
+    descricao.TextSize = 14
+    descricao.TextXAlignment = Enum.TextXAlignment.Left
+    descricao.TextWrapped = true
+    descricao.TextTruncate = Enum.TextTruncate.AtEnd
+    descricao.ZIndex = 53
+    descricao.Parent = frameItem
+
+    local btnComprar = Instance.new("TextButton")
+    btnComprar.Size = UDim2.new(0, 180, 0, 36)
+    btnComprar.Position = UDim2.new(0, 104, 0, 62)
+    btnComprar.Text = preco .. " Robux - COMPRAR"
+    btnComprar.TextScaled = false
+    btnComprar.TextSize = 14
+    btnComprar.ZIndex = 53
+    btnComprar.Parent = frameItem
+
+    UITheme.StyleButton(btnComprar, "green", {
+        transparency = 0.04,
+        borderThickness = 2,
+    })
+
+    local disponivelParaVenda = true
     task.spawn(function()
         local sucesso, informacao = pcall(function()
             local tipoBusca = ehGamepass and Enum.InfoType.GamePass or Enum.InfoType.Product
-            return MarketplaceService:GetProductInfo(idProduto, tipoBusca)
+            return MarketplaceService:GetProductInfoAsync(idProduto, tipoBusca)
         end)
 
-        if sucesso and informacao and informacao.IconImageAssetId and informacao.IconImageAssetId > 0 then
-            icone.Image = "rbxassetid://" .. informacao.IconImageAssetId
-            icone.BackgroundTransparency = 1
+        if sucesso and informacao and frameItem.Parent then
+            if informacao.IconImageAssetId and informacao.IconImageAssetId > 0 then
+                icone.Image = "rbxassetid://" .. informacao.IconImageAssetId
+                icone.BackgroundTransparency = 0.2
+            end
+            if informacao.IsForSale == false then
+                disponivelParaVenda = false
+                btnComprar.Active = false
+                btnComprar.Text = "INDISPONÍVEL"
+                UITheme.SetButtonVariant(btnComprar, "disabled", 0.12)
+            elseif type(informacao.PriceInRobux) == "number" and informacao.PriceInRobux > 0 then
+                btnComprar.Text = tostring(informacao.PriceInRobux) .. " Robux - COMPRAR"
+            end
         end
     end)
 
-    local titulo = Instance.new("TextLabel")
-    titulo.Size           = UDim2.new(0.6, 0, 0.3, 0)
-    titulo.Position       = UDim2.new(0, 110, 0, 10)
-    titulo.BackgroundTransparency = 1
-    titulo.Text           = nome
-    titulo.TextColor3     = TEXTO_PRIM
-    titulo.Font           = Enum.Font.GothamBlack
-    titulo.TextScaled     = false
-    titulo.TextSize       = 22
-    titulo.TextXAlignment = Enum.TextXAlignment.Left
-    titulo.ZIndex         = 51
-    titulo.Parent         = frameItem
-
-    local descricao = Instance.new("TextLabel")
-    descricao.Size           = UDim2.new(0.6, 0, 0.3, 0)
-    descricao.Position       = UDim2.new(0, 110, 0, 35)
-    descricao.BackgroundTransparency = 1
-    descricao.Text           = desc
-    descricao.TextColor3     = TEXTO_SEC
-    descricao.Font           = Enum.Font.GothamMedium
-    descricao.TextScaled     = false
-    descricao.TextSize       = 18
-    descricao.TextXAlignment = Enum.TextXAlignment.Left
-    descricao.ZIndex         = 51
-    descricao.Parent         = frameItem
-
-    local btnComprar = Instance.new("TextButton")
-    btnComprar.Size            = UDim2.new(0, 120, 0, 35)
-    btnComprar.Position        = UDim2.new(0, 110, 0, 65)
-    btnComprar.BackgroundColor3 = VERDE
-    btnComprar.Text            = "R$ " .. preco .. " COMPRAR"
-    btnComprar.TextColor3      = TEXTO_PRIM
-    btnComprar.Font            = Enum.Font.GothamBold
-    btnComprar.TextScaled      = false
-    btnComprar.TextSize        = 14
-    btnComprar.AutoButtonColor = true
-    btnComprar.ZIndex          = 52
-    btnComprar.Parent          = frameItem
-    Instance.new("UICorner", btnComprar).CornerRadius = UDim.new(0.5, 0)
-
     btnComprar.Activated:Connect(function()
+        if not disponivelParaVenda then return end
         if ehGamepass then
             MarketplaceService:PromptGamePassPurchase(jogadorLocal, idProduto)
         else
@@ -193,70 +228,20 @@ local function criarItemLoja(nome, desc, preco, idProduto, ehGamepass)
 end
 
 function ShopUI.Inicializar(pai, containerMenu)
-    local GuiService = game:GetService("GuiService")
-    local TweenService = game:GetService("TweenService")
-
     if containerMenu then
-        btnLoja = Instance.new("TextButton", containerMenu)
-        btnLoja.Name            = "BtnLoja"
-        btnLoja.Size            = UDim2.new(0, 46, 0, 46)
-        btnLoja.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-        btnLoja.BackgroundTransparency = 0.25
-        btnLoja.Text            = "🛒"
-        btnLoja.TextSize        = 22
-        btnLoja.TextColor3      = TEXTO_PRIM
-        btnLoja.Font            = Enum.Font.GothamBlack
-        btnLoja.AutoButtonColor = true
-        btnLoja.LayoutOrder     = 2
-        btnLoja.ZIndex          = 41
-        Instance.new("UICorner", btnLoja).CornerRadius = UDim.new(1, 0)
-
-        local bordaBtn = Instance.new("UIStroke", btnLoja)
-        bordaBtn.Thickness    = 1.5
-        bordaBtn.Color        = Color3.new(1, 1, 1)
-        bordaBtn.Transparency = 0.8
-
-        btnLoja.MouseEnter:Connect(function()
-            TweenService:Create(btnLoja, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.05,
-                BackgroundColor3 = Color3.fromRGB(38, 38, 46)
-            }):Play()
-        end)
-        btnLoja.MouseLeave:Connect(function()
-            TweenService:Create(btnLoja, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.25,
-                BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-            }):Play()
-        end)
-
+        btnLoja = UITheme.CreateSidebarButton(containerMenu, "BtnLoja", "LOJA", C.Green, 2, 41)
         btnLoja.Activated:Connect(function()
             ShopUI.Alternar()
         end)
     else
-        btnLoja = Instance.new("TextButton", pai)
-        btnLoja.Name            = "BtnLoja"
-        btnLoja.Size            = UDim2.new(0, 46, 0, 46)
-        btnLoja.AnchorPoint     = Vector2.new(0, 0)
-        btnLoja.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-        btnLoja.BackgroundTransparency = 0.25
-        btnLoja.Text            = "🛒"
-        btnLoja.TextSize        = 22
-        btnLoja.TextColor3      = TEXTO_PRIM
-        btnLoja.Font            = Enum.Font.GothamBlack
-        btnLoja.AutoButtonColor = true
-        btnLoja.ZIndex          = 40
-        Instance.new("UICorner", btnLoja).CornerRadius = UDim.new(1, 0)
-
-        local bordaBtn = Instance.new("UIStroke", btnLoja)
-        bordaBtn.Thickness    = 1.5
-        bordaBtn.Color        = Color3.new(1, 1, 1)
-        bordaBtn.Transparency = 0.8
+        btnLoja = UITheme.CreateSidebarButton(pai, "BtnLoja", "LOJA", C.Green, 2, 40)
+        btnLoja.Size = UDim2.new(0, 102, 0, 38)
 
         local function recalcularPosicaoBotaoLoja()
             if not btnLoja then return end
             local inset = GuiService:GetGuiInset()
             local alturaTopbar = math.max(inset.Y, 54)
-            btnLoja.Position = UDim2.new(0, 16, 0, alturaTopbar + 12 + 46 + 8)
+            btnLoja.Position = UDim2.new(0, 16, 0, alturaTopbar + 12 + 46)
         end
         recalcularPosicaoBotaoLoja()
         GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(recalcularPosicaoBotaoLoja)
@@ -264,154 +249,144 @@ function ShopUI.Inicializar(pai, containerMenu)
             workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(recalcularPosicaoBotaoLoja)
         end
 
-        btnLoja.MouseEnter:Connect(function()
-            TweenService:Create(btnLoja, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.05,
-                BackgroundColor3 = Color3.fromRGB(38, 38, 46)
-            }):Play()
-        end)
-        btnLoja.MouseLeave:Connect(function()
-            TweenService:Create(btnLoja, TweenInfo.new(0.2), {
-                BackgroundTransparency = 0.25,
-                BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-            }):Play()
-        end)
-
         btnLoja.Activated:Connect(function()
             ShopUI.Alternar()
         end)
     end
 
-    -- Modal da loja
+    -- Modal da loja (claro, meio transparente, pontudo)
     menuLoja = Instance.new("Frame", pai)
-    menuLoja.Name            = "MenuLoja"
-    menuLoja.Size            = UDim2.new(0.9, 0, 0.85, 0)
-    menuLoja.Position        = UDim2.new(0.5, 0, 0.5, 0)
-    menuLoja.AnchorPoint     = Vector2.new(0.5, 0.5)
-    menuLoja.BackgroundColor3 = BG_ESCURO
-    menuLoja.Visible         = false
-    menuLoja.ZIndex          = 50
-    Instance.new("UICorner", menuLoja).CornerRadius = UDim.new(0, 16)
+    menuLoja.Name = "MenuLoja"
+    menuLoja.Size = UDim2.new(0.9, 0, 0.85, 0)
+    menuLoja.Position = UDim2.new(0.5, 0, 0.5, 0)
+    menuLoja.AnchorPoint = Vector2.new(0.5, 0.5)
+    menuLoja.Visible = false
+    menuLoja.ZIndex = 50
 
-    local bordaModal = Instance.new("UIStroke", menuLoja)
-    bordaModal.Thickness = 1.5
-    bordaModal.Color     = Color3.fromRGB(55, 55, 70)
+    UITheme.ApplyPanel(menuLoja, {
+        transparency = 0.12,
+        borderThickness = 3,
+    })
 
-    -- Tamanho máximo para telas grandes
     local sizeCons = Instance.new("UISizeConstraint", menuLoja)
-    sizeCons.MaxSize = Vector2.new(580, 520)
+    sizeCons.MaxSize = Vector2.new(590, 530)
 
-    -- Botão fechar
-    local btnFechar = Instance.new("TextButton", menuLoja)
-    btnFechar.Name            = "BtnFechar"
-    btnFechar.Size            = UDim2.new(0, 36, 0, 36)
-    btnFechar.Position        = UDim2.new(1, -10, 0, 10)
-    btnFechar.AnchorPoint     = Vector2.new(1, 0)
-    btnFechar.BackgroundColor3 = BG_BOTAO
-    btnFechar.Text            = "X"
-    btnFechar.TextColor3      = TEXTO_PRIM
-    btnFechar.Font            = Enum.Font.GothamBlack
-    btnFechar.TextScaled      = false
-    btnFechar.TextSize        = 18
-    btnFechar.AutoButtonColor = true
-    btnFechar.ZIndex          = 52
-    Instance.new("UICorner", btnFechar).CornerRadius = UDim.new(1, 0)
+    -- Faixa de cabeçalho
+    local header = UITheme.CreateHeaderBar(menuLoja, "LOJA DE CARTAS", C.Green, 52, 51)
 
+    local btnFechar = Instance.new("TextButton", header)
+    btnFechar.Name = "BtnFechar"
+    btnFechar.Position = UDim2.new(1, -10, 0.5, -1)
+    btnFechar.AnchorPoint = Vector2.new(1, 0.5)
+    btnFechar.ZIndex = 53
+    UITheme.StyleCloseButton(btnFechar, 34)
     btnFechar.Activated:Connect(function() menuLoja.Visible = false end)
 
-    -- Mini container de pontos (topo do modal)
+    -- Faixa de pontos do jogador
     local containerPontos = Instance.new("Frame", menuLoja)
-    containerPontos.Size            = UDim2.new(0.65, 0, 0, 36)
-    containerPontos.Position        = UDim2.new(0.5, 0, 0, 10)
-    containerPontos.AnchorPoint     = Vector2.new(0.5, 0)
-    containerPontos.BackgroundColor3 = BG_PAINEL
-    containerPontos.ZIndex          = 51
-    Instance.new("UICorner", containerPontos).CornerRadius = UDim.new(0, 10)
-    local bordaPontos = Instance.new("UIStroke", containerPontos)
-    bordaPontos.Thickness = 1
-    bordaPontos.Color     = Color3.fromRGB(55, 55, 70)
+    containerPontos.Size = UDim2.new(1, -32, 0, 36)
+    containerPontos.Position = UDim2.new(0, 16, 0, 62)
+    containerPontos.ZIndex = 51
+    UITheme.ApplyCard(containerPontos, {
+        bg = C.GoldSoft,
+        transparency = 0.08,
+        borderThickness = 2,
+    })
 
     textoMeusPontos = Instance.new("TextLabel", containerPontos)
-    textoMeusPontos.Size               = UDim2.new(1, -10, 1, 0)
-    textoMeusPontos.Position           = UDim2.new(0.5, 0, 0.5, 0)
-    textoMeusPontos.AnchorPoint        = Vector2.new(0.5, 0.5)
+    textoMeusPontos.Size = UDim2.new(1, -16, 1, 0)
+    textoMeusPontos.Position = UDim2.new(0.5, 0, 0.5, 0)
+    textoMeusPontos.AnchorPoint = Vector2.new(0.5, 0.5)
     textoMeusPontos.BackgroundTransparency = 1
-    textoMeusPontos.Text               = "MEUS PONTOS: 0"
-    textoMeusPontos.TextColor3         = ACENTO
-    textoMeusPontos.Font               = Enum.Font.GothamBold
-    textoMeusPontos.TextScaled         = false
-    textoMeusPontos.TextSize           = 16
-    textoMeusPontos.ZIndex             = 52
+    textoMeusPontos.Text = "MEUS PONTOS: 0"
+    textoMeusPontos.TextColor3 = C.Ink
+    textoMeusPontos.Font = F.Title
+    textoMeusPontos.TextScaled = false
+    textoMeusPontos.TextSize = 17
+    textoMeusPontos.ZIndex = 52
 
     -- Container das abas
     local containerAbas = Instance.new("Frame", menuLoja)
-    containerAbas.Size               = UDim2.new(1, 0, 0, 52)
-    containerAbas.Position           = UDim2.new(0, 0, 0, 52)
+    containerAbas.Size = UDim2.new(1, -32, 0, 38)
+    containerAbas.Position = UDim2.new(0, 16, 0, 106)
     containerAbas.BackgroundTransparency = 1
-    containerAbas.ZIndex             = 51
-
-    local layoutAbas = Instance.new("UIListLayout", containerAbas)
-    layoutAbas.FillDirection       = Enum.FillDirection.Horizontal
-    layoutAbas.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    layoutAbas.Padding             = UDim.new(0, 10)
+    containerAbas.ZIndex = 51
 
     btnAbaPontos = Instance.new("TextButton", containerAbas)
-    btnAbaPontos.Size            = UDim2.new(0.42, 0, 0, 40)
-    btnAbaPontos.BackgroundColor3 = COR_ABA_ATIVA
-    btnAbaPontos.Text            = "PONTOS"
-    btnAbaPontos.TextColor3      = TEXTO_PRIM
-    btnAbaPontos.Font            = Enum.Font.GothamBold
-    btnAbaPontos.TextScaled      = false
-    btnAbaPontos.TextSize        = 14
-    btnAbaPontos.AutoButtonColor = true
-    btnAbaPontos.ZIndex          = 51
-    Instance.new("UICorner", btnAbaPontos).CornerRadius = UDim.new(0.5, 0)
+    btnAbaPontos.Size = UDim2.new(0.49, 0, 1, 0)
+    btnAbaPontos.Position = UDim2.new(0, 0, 0, 0)
+    btnAbaPontos.Text = "BARALHOS (PONTOS)"
+    btnAbaPontos.TextScaled = false
+    btnAbaPontos.TextSize = 14
+    btnAbaPontos.ZIndex = 52
+    UITheme.StyleButton(btnAbaPontos, "gold", { transparency = 0.04, borderThickness = 2 })
 
     btnAbaRobux = Instance.new("TextButton", containerAbas)
-    btnAbaRobux.Size            = UDim2.new(0.42, 0, 0, 40)
-    btnAbaRobux.BackgroundColor3 = COR_ABA_INATIVA
-    btnAbaRobux.Text            = "ROBUX"
-    btnAbaRobux.TextColor3      = TEXTO_PRIM
-    btnAbaRobux.Font            = Enum.Font.GothamBold
-    btnAbaRobux.TextScaled      = false
-    btnAbaRobux.TextSize        = 14
-    btnAbaRobux.AutoButtonColor = true
-    btnAbaRobux.ZIndex          = 51
-    Instance.new("UICorner", btnAbaRobux).CornerRadius = UDim.new(0.5, 0)
+    btnAbaRobux.Size = UDim2.new(0.49, 0, 1, 0)
+    btnAbaRobux.Position = UDim2.new(0.51, 0, 0, 0)
+    btnAbaRobux.Text = "ROBUX E APOIO"
+    btnAbaRobux.TextScaled = false
+    btnAbaRobux.TextSize = 14
+    btnAbaRobux.ZIndex = 52
+    UITheme.StyleButton(btnAbaRobux, "neutral", { transparency = 0.14, borderThickness = 2 })
 
     -- Páginas de conteúdo
     paginaPontos = Instance.new("ScrollingFrame", menuLoja)
-    paginaPontos.Size                = UDim2.new(1, -40, 1, -120)
-    paginaPontos.Position            = UDim2.new(0, 20, 0, 110)
+    paginaPontos.Size = UDim2.new(1, -32, 1, -166)
+    paginaPontos.Position = UDim2.new(0, 16, 0, 154)
     paginaPontos.BackgroundTransparency = 1
-    paginaPontos.ScrollBarThickness  = 6
+    paginaPontos.BorderSizePixel = 0
+    paginaPontos.ScrollBarThickness = 6
+    paginaPontos.ScrollBarImageColor3 = C.Border
     paginaPontos.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    paginaPontos.ZIndex              = 51
-    Instance.new("UIListLayout", paginaPontos).Padding = UDim.new(0, 15)
+    paginaPontos.CanvasSize = UDim2.new(0, 0, 0, 0)
+    paginaPontos.ZIndex = 51
+    local layoutPts = Instance.new("UIListLayout", paginaPontos)
+    layoutPts.Padding = UDim.new(0, 10)
+    layoutPts.SortOrder = Enum.SortOrder.LayoutOrder
+    local padPts = Instance.new("UIPadding", paginaPontos)
+    padPts.PaddingLeft = UDim.new(0, 3)
+    padPts.PaddingRight = UDim.new(0, 10)
+    padPts.PaddingTop = UDim.new(0, 3)
+    padPts.PaddingBottom = UDim.new(0, 4)
 
     paginaRobux = Instance.new("ScrollingFrame", menuLoja)
-    paginaRobux.Size                = UDim2.new(1, -40, 1, -120)
-    paginaRobux.Position            = UDim2.new(0, 20, 0, 110)
+    paginaRobux.Size = UDim2.new(1, -32, 1, -166)
+    paginaRobux.Position = UDim2.new(0, 16, 0, 154)
     paginaRobux.BackgroundTransparency = 1
-    paginaRobux.ScrollBarThickness  = 6
-    paginaRobux.Visible             = false
+    paginaRobux.BorderSizePixel = 0
+    paginaRobux.ScrollBarThickness = 6
+    paginaRobux.ScrollBarImageColor3 = C.Border
+    paginaRobux.Visible = false
     paginaRobux.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    paginaRobux.ZIndex              = 51
-    Instance.new("UIListLayout", paginaRobux).Padding = UDim.new(0, 15)
+    paginaRobux.CanvasSize = UDim2.new(0, 0, 0, 0)
+    paginaRobux.ZIndex = 51
+    local layoutRbx = Instance.new("UIListLayout", paginaRobux)
+    layoutRbx.Padding = UDim.new(0, 10)
+    layoutRbx.SortOrder = Enum.SortOrder.LayoutOrder
+    local padRbx = Instance.new("UIPadding", paginaRobux)
+    padRbx.PaddingLeft = UDim.new(0, 3)
+    padRbx.PaddingRight = UDim.new(0, 10)
+    padRbx.PaddingTop = UDim.new(0, 3)
+    padRbx.PaddingBottom = UDim.new(0, 4)
 
     -- Itens carregados dinamicamente da configuração unificada
-    for _, item in ipairs(EconomyConfig.ProdutosRobux) do
-        criarItemLoja(item.Nome, item.Desc, item.PrecoRobux, item.IdProduto, item.EhGamepass)
+    for i, item in ipairs(EconomyConfig.ProdutosRobux) do
+        criarItemLoja(item.Nome, item.Desc, item.PrecoRobux, item.IdProduto, item.EhGamepass, i)
     end
 
     btnAbaPontos.Activated:Connect(function()
-        paginaPontos.Visible          = true;  paginaRobux.Visible = false
-        btnAbaPontos.BackgroundColor3 = COR_ABA_ATIVA;  btnAbaRobux.BackgroundColor3 = COR_ABA_INATIVA
+        paginaPontos.Visible = true
+        paginaRobux.Visible = false
+        UITheme.SetButtonVariant(btnAbaPontos, "gold", 0.04)
+        UITheme.SetButtonVariant(btnAbaRobux, "neutral", 0.14)
     end)
 
     btnAbaRobux.Activated:Connect(function()
-        paginaPontos.Visible          = false; paginaRobux.Visible = true
-        btnAbaPontos.BackgroundColor3 = COR_ABA_INATIVA; btnAbaRobux.BackgroundColor3 = COR_ABA_ATIVA
+        paginaPontos.Visible = false
+        paginaRobux.Visible = true
+        UITheme.SetButtonVariant(btnAbaPontos, "neutral", 0.14)
+        UITheme.SetButtonVariant(btnAbaRobux, "gold", 0.04)
     end)
 
     renderizarSkins()
@@ -425,7 +400,8 @@ end
 function ShopUI.Alternar()
     if menuLoja then
         menuLoja.Visible = not menuLoja.Visible
-        if menuLoja.Visible then
+        if menuLoja.Visible and skinsPrecisaRenderizar then
+            skinsPrecisaRenderizar = false
             renderizarSkins()
         end
     end
@@ -436,7 +412,12 @@ function ShopUI.AtualizarDados(novosDados)
     if textoMeusPontos then
         textoMeusPontos.Text = "MEUS PONTOS: " .. tostring(dadosJogador.Pontos)
     end
-    renderizarSkins()
+    if menuLoja and menuLoja.Visible then
+        skinsPrecisaRenderizar = false
+        renderizarSkins()
+    else
+        skinsPrecisaRenderizar = true
+    end
 end
 
 function ShopUI.DefinirVisibilidade(visivel)
